@@ -35,6 +35,7 @@ include = ["idlegrid*"]
 [tool.setuptools.package-data]
 "idlegrid.dashboard" = ["templates/*.html", "static/css/*.css", "static/js/*.js"]
 "idlegrid.agent" = ["default_config.json"]
+"idlegrid.db" = ["migrations/*.sql"]
 "idlegrid.db.legacy" = ["*.sql"]
 
 [tool.pytest.ini_options]
