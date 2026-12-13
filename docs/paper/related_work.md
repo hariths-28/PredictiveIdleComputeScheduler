@@ -37,7 +37,7 @@ Predicting the availability of non-dedicated compute nodes has been studied exte
   While effective for long-running institutional desktop clusters, student laptop fleets introduce non-stationary boundaries (e.g., classes ending on the hour, commuting/sleep gaps, battery unplugging) that violate stationary power-law assumptions.
 
 ### 2.2 Statistical and Machine Learning Predictors
-* **Autoregressive and Pattern-Based Predictors:** Wolski et al. (2000) [8] developed network weather service forecasting for volatile grid resources, while Ren et al. (2007) [9] evaluated semi-Markov and pattern-based prediction of resource availability in fine-grained cycle sharing systems.
+* **Autoregressive and Pattern-Based Predictors:** Wolski et al. (1999) [8] developed network weather service forecasting for volatile grid resources, while Ren et al. (2007) [9] evaluated semi-Markov and pattern-based prediction of resource availability in fine-grained cycle sharing systems.
 * **IdleGrid's Advance:** Prior predictors predominantly focused on predicting *mean* availability, binary availability probabilities $P(\text{available} \ge \Delta t)$, or point estimates. IdleGrid uses multi-quantile gradient boosting regression ($q_{10}, q_{20}, q_{50}$) directly on log-scale remaining duration:
   $$\mathcal{L}_{\alpha}(y, \hat{y}) = \max(\alpha (y - \hat{y}), (1 - \alpha)(\hat{y} - y))$$
   Provided the quantile model is well-calibrated on the target fleet, the 20th percentile ($q_{20}$) serves as a risk-calibrated lower bound: placing a job of estimated duration $t$ on a laptop where $\hat{q}_{20} \ge t$ targets an empirical $\sim 80\%$ uninterrupted completion rate without assuming homoscedastic errors.
@@ -96,20 +96,20 @@ Cloud providers expose surplus datacenter capacity at steep discounts (e.g., AWS
 
 ## 7. References
 
-1. Litzkow, M. J., Livny, M., & Mutka, M. W. (1988). Condor—a hunter of idle workstations. *Proceedings of the 8th International Conference on Distributed Computing Systems (ICDCS)*, 104–111. [VERIFY]
-2. Thain, D., Tannenbaum, T., & Livny, M. (2005). Distributed computing in practice: The Condor experience. *Concurrency and Computation: Practice and Experience*, 17(2–4), 323–356. [VERIFY]
-3. Anderson, D. P. (2004). BOINC: A system for public-resource computing and storage. *Fifth IEEE/ACM International Workshop on Grid Computing (GRID)*, 4–10. [VERIFY]
+1. Litzkow, M. J., Livny, M., & Mutka, M. W. (1988). Condor—a hunter of idle workstations. *Proceedings of the 8th International Conference on Distributed Computing Systems (ICDCS)*, 104–111.
+2. Thain, D., Tannenbaum, T., & Livny, M. (2005). Distributed computing in practice: The Condor experience. *Concurrency and Computation: Practice and Experience*, 17(2–4), 323–356.
+3. Anderson, D. P. (2004). BOINC: A system for public-resource computing and storage. *Fifth IEEE/ACM International Workshop on Grid Computing (GRID)*, 4–10.
 4. Anderson, D. P. (2020). BOINC: A platform for volunteer computing. *Journal of Grid Computing*, 18(1), 99–122.
 5. Kondo, D., Javadi, B., Iosup, A., & Epema, D. H. J. (2010). The Failure Trace Archive: Enabling comparative analysis of failures in diverse distributed systems. *10th IEEE/ACM International Conference on Cluster, Cloud and Grid Computing (CCGrid)*, 398–407.
-6. Kondo, D., Chien, A. A., & Casanova, H. (2004). Resource management for rapid application turnaround on enterprise desktop grids. *ACM/IEEE SC 2004 Conference*, 16–16. [VERIFY]
+6. Kondo, D., Chien, A. A., & Casanova, H. (2004). Resource management for rapid application turnaround on enterprise desktop grids. *Proceedings of the ACM/IEEE SC 2004 Conference (SC '04)*. https://doi.org/10.1109/SC.2004.53
 7. Nurmi, D., Brevik, J., & Wolski, R. (2005). Modeling machine availability in enterprise and wide-area distributed computing environments. *Euro-Par 2005: Parallel Processing*, 432–441.
-8. Wolski, R., Spring, N. T., & Hayes, J. (2000). The network weather service: A distributed resource performance forecasting service for metacomputing. *Future Generation Computer Systems*, 15(5–6), 757–768. [VERIFY]
+8. Wolski, R., Spring, N. T., & Hayes, J. (1999). The network weather service: A distributed resource performance forecasting service for metacomputing. *Future Generation Computer Systems*, 15(5–6), 757–768.
 9. Ren, X., Lee, S., Eigenmann, R., & Bagchi, S. (2007). Prediction of resource availability in fine-grained cycle sharing systems and empirical evaluation. *Journal of Grid Computing*, 5(2), 173–195.
-10. McGough, A. S., Forshaw, M., Brennan, J., Al Moubayed, N., & Bonner, S. (2018). Using machine learning to reduce the energy wasted in volunteer computing environments. *9th International Green and Sustainable Computing Conference (IGSC)* / arXiv:1810.08675. [VERIFY]
-11. Rood, B., & Lewis, M. J. (2008). Scheduling on the grid via multi-state resource availability prediction. *9th IEEE/ACM International Conference on Grid Computing (GRID)*, 126–135. [VERIFY]
-12. Rood, B., & Lewis, M. J. (2009). Resource availability prediction for improved grid scheduling. *Journal of Grid Computing*, 7(4), 479–500. [VERIFY]
-13. Rood, B., & Lewis, M. J. (2010). Availability prediction based replication strategies for grid environments. *10th IEEE/ACM International Symposium on Cluster, Cloud and Grid Computing (CCGRID)*. [VERIFY]
+10. McGough, A. S., Forshaw, M., Brennan, J., Al Moubayed, N., & Bonner, S. (2018). Using machine learning to reduce the energy wasted in volunteer computing environments. *2018 Ninth International Green and Sustainable Computing Conference (IGSC)*, 1–8. (Preprint: arXiv:1810.08675)
+11. Rood, B., & Lewis, M. J. (2008). Scheduling on the grid via multi-state resource availability prediction. *9th IEEE/ACM International Conference on Grid Computing (GRID)*, 126–135.
+12. Rood, B., & Lewis, M. J. (2009). Grid resource availability prediction-based scheduling and task replication. *Journal of Grid Computing*, 7(4), 479–500.
+13. Rood, B., & Lewis, M. J. (2010). Availability prediction based replication strategies for grid environments. *10th IEEE/ACM International Conference on Cluster, Cloud and Grid Computing (CCGrid)*, 25–33.
 14. Canon, L.-C., Essafi, A., & Trystram, D. (2014). A proactive approach for coping with uncertain resource availabilities on desktop grids. *Proceedings of the 21st International Conference on High Performance Computing (HiPC)*, 1–9.
 15. Sharma, P., Lee, S., Guo, T., Irwin, D., & Shenoy, P. J. (2015). SpotCheck: Designing a derivative IaaS cloud on the spot market. *Proceedings of the Tenth European Conference on Computer Systems (EuroSys '15)*, 16:1–16:15.
 16. Subramanya, S., Guo, T., Sharma, P., Irwin, D., & Shenoy, P. J. (2015). SpotOn: A batch computing service for the spot market. *Proceedings of the Sixth ACM Symposium on Cloud Computing (SoCC '15)*, 329–341.
-17. Akiba, T., Sano, S., Yanase, T., Ohta, T., & Koyama, M. (2019). Optuna: A next-generation hyperparameter optimization framework. *Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining*, 2623–2631. [VERIFY]
+17. Akiba, T., Sano, S., Yanase, T., Ohta, T., & Koyama, M. (2019). Optuna: A next-generation hyperparameter optimization framework. *Proceedings of the 25th ACM SIGKDD International Conference on Knowledge Discovery & Data Mining (KDD)*, 2623–2631.
