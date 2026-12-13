@@ -1,3 +1,5 @@
+"""Prototype, kept until Oracle v1 (PRD R-P2-1/R-P3-1) replaces it."""
+
 import pandas as pd
 import numpy as np
 from datetime import datetime, timedelta
