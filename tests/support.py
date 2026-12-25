@@ -4,6 +4,7 @@ import os
 import socket
 import threading
 import time
+from contextlib import contextmanager
 
 import pytest
 
@@ -18,22 +19,23 @@ def wait_until(check, timeout: float = 20.0, every: float = 0.05):
     raise AssertionError("timed out waiting for the condition")
 
 
+@contextmanager
 def fresh_database(name: str):
-    """An engine for a newly created database of its own, so that tests cannot disturb each other."""
+    """The URL of a new, empty database that is removed afterwards. Test runs never share one."""
     server_url = os.environ.get("IDLEGRID_DB_URL")
     if not server_url:
         pytest.skip("IDLEGRID_DB_URL not set (no MySQL available)")
     from sqlalchemy import create_engine, make_url
 
-    from idlegrid.db.engine import get_engine
-
     url = make_url(server_url)
+    name = f"{name}_{os.getpid()}"
     server = create_engine(url)
     with server.begin() as conn:
-        conn.exec_driver_sql(f"DROP DATABASE IF EXISTS `{name}`")
         conn.exec_driver_sql(f"CREATE DATABASE `{name}`")
+    yield url.set(database=name).render_as_string(hide_password=False)
+    with server.begin() as conn:
+        conn.exec_driver_sql(f"DROP DATABASE `{name}`")
     server.dispose()
-    return get_engine(url.set(database=name).render_as_string(hide_password=False))
 
 
 def empty_tables(engine) -> None:

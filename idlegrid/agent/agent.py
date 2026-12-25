@@ -71,6 +71,7 @@ class NodeAgent:
         self.heartbeat_interval_sec = cfg.heartbeat_interval_sec
         self._capabilities = None
         self._last_contact = time.monotonic()
+        self._registered = False
         self._warned_at = float("-inf")
         self._heartbeat_now = threading.Event()
         self._stopping = threading.Event()
@@ -157,7 +158,8 @@ class NodeAgent:
             owns_log = owns_log or lock.acquire()
             if owns_log:
                 self._guard(lambda: self._log_usage(usage_logger))
-            if time.monotonic() >= next_upload:
+            # Rows are accepted only from a laptop the dispatcher already knows from a heartbeat.
+            if self._registered and time.monotonic() >= next_upload:
                 next_upload = time.monotonic() + self.cfg.usage_upload_interval_sec
                 self._guard(self.upload_usage)
             self._stopping.wait(self.cfg.usage_interval_sec)
@@ -213,6 +215,7 @@ class NodeAgent:
                 logger.warning("Heartbeat failed, will keep trying: %s", e)
             return
         self._last_contact = time.monotonic()
+        self._registered = True
         self.worker.results_delivered(results)
         self.clock_offset = response.server_time - time.time()
         self.heartbeat_interval_sec = response.heartbeat_interval_sec

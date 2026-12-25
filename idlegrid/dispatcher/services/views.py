@@ -77,13 +77,18 @@ def node_views(
     return views
 
 
+def paused_so_far(attempt: AttemptRow) -> float:
+    current = time.time() - attempt.paused_since if attempt.paused_since else 0.0
+    return attempt.total_pause_sec + max(0.0, current)
+
+
 def attempt_view(attempt: AttemptRow, hostname: str | None) -> AttemptView:
     return AttemptView(
         **attempt.model_dump(
             include=AttemptView.model_fields.keys() - {"hostname", "total_pause_duration_sec"}
         ),
         hostname=hostname,
-        total_pause_duration_sec=attempt.total_pause_sec,
+        total_pause_duration_sec=paused_so_far(attempt),
     )
 
 
@@ -106,7 +111,7 @@ def _job_view(
         duration_seconds=(job.completed_at or time.time()) - job.created_at,
         wasted_seconds=sum(a.active_seconds for a in tries if a.status in WASTED),
         pause_count=sum(a.pause_count for a in tries),
-        total_pause_duration_sec=sum(a.total_pause_sec for a in tries),
+        total_pause_duration_sec=sum(paused_so_far(a) for a in tries),
     )
     if shown:
         view.assigned_node_id = shown.node_id

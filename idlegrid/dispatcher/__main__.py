@@ -74,6 +74,9 @@ def main() -> int:
         host=cfg.server.bind_host,
         port=cfg.server.port,
         workers=1,
+        # Longer than the time between heartbeats. With uvicorn's 5 s, a connection was often closed just
+        # as the next heartbeat was sent over it.
+        timeout_keep_alive=75,
         log_level="warning",
     )
     return 0

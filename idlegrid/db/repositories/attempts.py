@@ -11,6 +11,9 @@ from idlegrid.common.timeutil import to_db
 from idlegrid.db.repositories.rows import AttemptRow
 
 ACTIVE = "('ASSIGNED', 'RUNNING', 'PAUSED')"
+# Length of the pause going on now, 0 if there is none. MySQL applies SET from left to right, so this must
+# come before paused_since is changed.
+CURRENT_PAUSE_SEC = "IF(paused_since IS NULL, 0, TIMESTAMPDIFF(MICROSECOND, paused_since, :now) / 1000000)"
 
 
 def _rows(conn: Connection, sql: str, params: dict) -> list[AttemptRow]:
@@ -37,12 +40,16 @@ def list_for_jobs(conn: Connection, job_ids: list[str]) -> list[AttemptRow]:
 
 
 def update_from_report(conn: Connection, rep: AttemptReport, now: float) -> None:
-    """Stores a laptop's RUNNING/PAUSED report. STARTING and UPLOADING change only the counters."""
+    """Stores a laptop's RUNNING/PAUSED report. STARTING and UPLOADING change only the counters.
+
+    The report doesn't say how long earlier pauses took, so each one is added here when it ends.
+    """
     status = rep.status if rep.status in ("RUNNING", "PAUSED") else None
     paused_since = (rep.paused_since or now) if status == "PAUSED" else None
     conn.execute(
         text(
-            "UPDATE job_attempts SET status = COALESCE(:status, status), paused_since = :paused_since,"
+            f"UPDATE job_attempts SET total_pause_sec = total_pause_sec + IF(:paused_since IS NULL, {CURRENT_PAUSE_SEC}, 0),"
+            " status = COALESCE(:status, status), paused_since = :paused_since,"
             " started_at = IF(:status IS NULL, started_at, COALESCE(started_at, :now)),"
             " active_seconds = :active_seconds, pause_count = :pause_count WHERE attempt_id = :attempt_id"
         ),
@@ -74,11 +81,11 @@ def finish(
     metrics = metrics or {}
     conn.execute(
         text(
-            "UPDATE job_attempts SET status = :status, ended_at = :now, end_reason = :end_reason,"
+            f"UPDATE job_attempts SET total_pause_sec = COALESCE(:total_pause_sec, total_pause_sec + {CURRENT_PAUSE_SEC}),"
+            " status = :status, ended_at = :now, end_reason = :end_reason,"
             " paused_since = NULL, exit_code = :exit_code,"
             " active_seconds = COALESCE(:active_seconds, active_seconds),"
             " pause_count = COALESCE(:pause_count, pause_count),"
-            " total_pause_sec = COALESCE(:total_pause_sec, total_pause_sec),"
             " peak_cpu_percent = :peak_cpu, peak_ram_mb = :peak_ram, metrics = :metrics,"
             " result_path = :result_path, result_sha256 = :result_sha256 WHERE attempt_id = :attempt_id"
         ),
