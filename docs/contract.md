@@ -42,7 +42,6 @@ The **binding** version is the code in [`idlegrid/common/models.py`](../idlegrid
 | `StudySpec` / `ParamSpec` | CLI → Dispatcher | An Optuna HPO study and its search space |
 | `TelemetrySnapshot` | Dispatcher → dashboard (WebSocket) | Everything the live dashboard shows |
 
-`idlegrid/common/legacy.py` holds prototype-only models (`NodeTelemetry` and others) that keep the old dashboard running until Phase 1. They are **not** part of the contract.
 
 ## Changing the contract (PRD section 15.4)
 1. Open an issue titled "Contract change: …" with the reason and the exact change.

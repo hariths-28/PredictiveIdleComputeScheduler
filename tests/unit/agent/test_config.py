@@ -1,44 +1,55 @@
-import unittest
 import os
-import json
-import tempfile
-from idlegrid.agent.config import NodeConfig
+import stat
+import sys
+
+import pytest
+
+from idlegrid.agent.config import AgentConfig, load_config, load_or_create_node_id, save_settings
 
 
-class TestNodeConfig(unittest.TestCase):
-    def test_default_config(self):
-        config = NodeConfig()
-        self.assertEqual(config.dispatcher_url, "http://localhost:8000/api/v1/heartbeat")
-        self.assertEqual(config.heartbeat_interval, 5)
-        self.assertTrue(config.node_id.startswith("node-"))
-        self.assertEqual(config.cpu_idle_threshold, 20.0)
-
-    def test_load_from_json_file(self):
-        sample_data = {
-            "dispatcher_url": "http://192.168.1.100:8000/heartbeat",
-            "node_id": "lab-pc-01",
-            "heartbeat_interval": 10,
-            "cpu_idle_threshold": 15.5,
-            "ram_idle_threshold": 70.0,
-            "user_inactivity_threshold_sec": 300,
-            "log_level": "DEBUG",
-        }
-        with tempfile.NamedTemporaryFile("w", delete=False, suffix=".json") as f:
-            json.dump(sample_data, f)
-            temp_path = f.name
-
-        try:
-            config = NodeConfig.load_from_file(temp_path)
-            self.assertEqual(config.dispatcher_url, "http://192.168.1.100:8000/heartbeat")
-            self.assertEqual(config.node_id, "lab-pc-01")
-            self.assertEqual(config.heartbeat_interval, 10)
-            self.assertEqual(config.cpu_idle_threshold, 15.5)
-            self.assertEqual(config.ram_idle_threshold, 70.0)
-            self.assertEqual(config.user_inactivity_threshold_sec, 300)
-            self.assertEqual(config.log_level, "DEBUG")
-        finally:
-            os.remove(temp_path)
+def test_defaults_are_safe_for_the_owner(tmp_path):
+    cfg = AgentConfig(data_dir=tmp_path)
+    assert cfg.idle_threshold_sec == 120
+    assert cfg.pause_if_inactivity_below_sec == 2
+    assert cfg.require_ac_power and cfg.pause_on_host_busy and not cfg.dedicated_mode
 
 
-if __name__ == "__main__":
-    unittest.main()
+def test_node_id_is_made_once_and_kept(tmp_path, monkeypatch):
+    first = load_or_create_node_id(tmp_path)
+    monkeypatch.setattr("uuid.getnode", lambda: 1234)  # a USB network adapter was plugged in
+    assert load_or_create_node_id(tmp_path) == first
+    assert AgentConfig(data_dir=tmp_path).node_id == first
+
+
+def test_order_of_file_environment_and_arguments(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "agent.toml"
+    monkeypatch.delenv("IDLEGRID_TOKEN", raising=False)
+    monkeypatch.delenv("IDLEGRID_URL", raising=False)
+    save_settings(path, dispatcher_url="http://from-file:8000/", token="t1", keep_workspaces=2, colour="red")
+    cfg = load_config(path, data_dir=tmp_path)
+    assert (cfg.dispatcher_url, cfg.token, cfg.keep_workspaces) == ("http://from-file:8000", "t1", 2)
+    assert "colour" in caplog.text
+
+    monkeypatch.setenv("IDLEGRID_URL", "http://from-env")
+    assert load_config(path, data_dir=tmp_path).dispatcher_url == "http://from-env"
+    assert load_config(path, data_dir=tmp_path, dispatcher_url="http://arg").dispatcher_url == "http://arg"
+
+
+def test_saving_keeps_other_settings(tmp_path):
+    path = tmp_path / "agent.toml"
+    save_settings(path, accepting_jobs=False, max_job_cores=2)
+    save_settings(path, accepting_jobs=True)
+    cfg = load_config(path, data_dir=tmp_path)
+    assert (cfg.accepting_jobs, cfg.max_job_cores) == (True, 2)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no such file modes")
+def test_the_file_with_the_token_is_private(tmp_path):
+    path = tmp_path / "agent.toml"
+    save_settings(path, keep_workspaces=1)
+    assert stat.S_IMODE(os.stat(path).st_mode) == 0o600
+
+
+def test_the_token_is_never_printed(tmp_path):
+    made_up = "made-up-value"
+    assert made_up not in repr(AgentConfig(token=made_up, data_dir=tmp_path))
