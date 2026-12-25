@@ -62,7 +62,7 @@ def plot_policies(results: pd.DataFrame, metric: str, path: Path, synthetic: boo
             ax.barh(y, values.mean(), height=0.62, color=_bar_color(policy))
             ax.plot([low, high], [y, y], color=INK, linewidth=1)
             ax.annotate(
-                f"{values.mean():.1f}", (high, y), (4, 0), textcoords="offset points",
+                f"{values.mean():.{1 if values.mean() >= 1 else 2}f}", (high, y), (4, 0), textcoords="offset points",
                 va="center", fontsize=8, color=INK,
             )  # fmt: skip
         ax.set_title(workload.replace("_", " "), fontsize=9, color=INK, loc="left")

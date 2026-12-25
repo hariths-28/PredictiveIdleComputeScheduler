@@ -55,5 +55,8 @@ bash scripts/install_autostart_unix.sh   # start at login (Windows: scripts\inst
 ```
 Rows go to `~/.idlegrid/usage/YYYY-MM-DD.csv`. Check that `user_inactivity_sec` is filled in: if it is empty, activity can't be read on that laptop. Linux needs an X11 session with `xprintidle` installed (Wayland is not supported yet).
 
+## Predictor and simulator
+Training, testing and simulating, with generated or real data: [`experiments/README.md`](experiments/README.md).
+
 ## Contributing
 Feature branch → pull request → CI green (lint + tests on Windows, macOS, Linux) → one teammate's review. Contract changes follow [`docs/contract.md`](docs/contract.md). Never commit secrets: credentials come from `IDLEGRID_*` environment variables.
