@@ -1,0 +1,85 @@
+# Which predictor, and which of its features, matter for scheduling? (PRD 11.2, ablations)
+# B1, B2, M1 and M2 are explained in idlegrid/oracle/models.py.
+name = "synthetic-ablation"
+seeds = 2
+
+[data]
+source = "synthetic"      # synthetic | files | database
+tz_offset_min = 330       # the days below are on this clock (India)
+laptops = 5
+days = 62
+seed = 1
+end = "2026-12-13"
+# For source = "files":
+# path = "data/exports/usage"
+# perf_scores = { "node-3f2a9c1b7d4e" = 1.0 }   # speed relative to the reference laptop
+
+[period]
+validate_from = "2026-11-22"   # everything before this day is for training
+test_from = "2026-11-29"       # simulation starts here; the predictor never saw these days
+test_to = "2026-12-13"
+window_hours = 6               # submit the jobs at 00:00, 06:00, 12:00 and 18:00 of every day
+horizon_hours = 48             # give up on a run after this long
+
+[compare]
+baseline = "reactive_longest_idle"
+candidate = "predictive_q20"
+
+[[workload]]
+name = "hpo_medium"
+kind = "hpo"
+trials = 40
+runtime_classes = ["medium"]
+
+[[workload]]
+name = "arrivals_low"
+kind = "poisson"
+rate_per_hour = 3
+duration_hours = 6
+runtime_classes = ["short", "medium", "long"]
+
+[[policy]]
+name = "reactive_longest_idle"
+policy = "reactive_longest_idle"
+
+[[policy]]
+name = "predictive_q20"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1"
+
+[[policy]]
+name = "predictive_B1"
+policy = "predictive"
+quantile = "q20"
+predictor = "B1"
+
+[[policy]]
+name = "predictive_B2"
+policy = "predictive"
+quantile = "q20"
+predictor = "B2"
+
+[[policy]]
+name = "predictive_M2"
+policy = "predictive"
+quantile = "q20"
+predictor = "M2"
+
+[[policy]]
+name = "predictive_M1_no_time"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1-no-time"
+
+[[policy]]
+name = "predictive_M1_no_current"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1-no-current"
+
+[[policy]]
+name = "predictive_M1_no_history"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1-no-history"

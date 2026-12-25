@@ -70,5 +70,8 @@ IDLEGRID_DB_URL=<url of an empty test database> pytest            # everything; 
 pip install playwright && playwright install chromium             # once, for the browser test
 ```
 
+## Predictor and simulator
+Training, testing and simulating, with generated or real data: [`experiments/README.md`](experiments/README.md).
+
 ## Contributing
 Feature branch → pull request → CI green (lint + tests on Windows, macOS, Linux) → one teammate's review. Contract changes follow [`docs/contract.md`](docs/contract.md). Never commit secrets: credentials come from `IDLEGRID_*` environment variables.

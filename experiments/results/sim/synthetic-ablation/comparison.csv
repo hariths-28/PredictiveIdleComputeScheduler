@@ -1,0 +1,13 @@
+variant,workload,metric,windows,baseline_mean,candidate_mean,reduction,ci_low,ci_high,p,p_holm
+default,hpo_medium,wasted_compute_sec,49,2607.7,2530.6,0.029569,-0.082,0.12816,0.54509,1
+default,hpo_medium,preemptions,49,8.8163,8.7755,0.0046296,-0.038366,0.046693,0.63708,1
+default,hpo_medium,migrations,49,3.6327,3.6429,-0.002809,-0.075269,0.063065,0.8673,1
+default,hpo_medium,makespan_sec,49,20062,22119,-0.1025,-0.13546,-0.07552,2.4869e-14,1.4921e-13
+default,hpo_medium,mean_queue_wait_sec,49,1341.1,1509.9,-0.12589,-0.18053,-0.08424,7.3541e-13,2.9416e-12
+default,hpo_medium,mean_jct_sec,49,2405.6,2623.5,-0.090561,-0.12279,-0.064604,2.4869e-14,1.4921e-13
+default,arrivals_low,wasted_compute_sec,49,5166,4636.6,0.10246,-0.022536,0.2125,0.142,0.39785
+default,arrivals_low,preemptions,49,6.8163,6.5714,0.035928,-0.033493,0.097827,0.13262,0.39785
+default,arrivals_low,migrations,49,3.051,3.0204,0.010033,-0.089041,0.095891,0.64864,0.64864
+default,arrivals_low,makespan_sec,49,25755,27304,-0.060127,-0.090084,-0.031812,2.7691e-06,1.1077e-05
+default,arrivals_low,mean_queue_wait_sec,49,2386.8,2826.5,-0.18419,-0.29389,-0.11083,8.3771e-08,4.1885e-07
+default,arrivals_low,mean_jct_sec,49,4272.2,4815.2,-0.1271,-0.17809,-0.08384,6.628e-08,3.9768e-07

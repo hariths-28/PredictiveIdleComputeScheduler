@@ -1,0 +1,87 @@
+# How much do the results depend on our settings? (PRD 11.2, sensitivity)
+name = "synthetic-sensitivity"
+seeds = 2
+
+[data]
+source = "synthetic"      # synthetic | files | database
+tz_offset_min = 330       # the days below are on this clock (India)
+laptops = 5
+days = 62
+seed = 1
+end = "2026-12-13"
+# For source = "files":
+# path = "data/exports/usage"
+# perf_scores = { "node-3f2a9c1b7d4e" = 1.0 }   # speed relative to the reference laptop
+
+[period]
+validate_from = "2026-11-22"   # everything before this day is for training
+test_from = "2026-11-29"       # simulation starts here; the predictor never saw these days
+test_to = "2026-12-13"
+window_hours = 6               # submit the jobs at 00:00, 06:00, 12:00 and 18:00 of every day
+horizon_hours = 48             # give up on a run after this long
+
+[compare]
+baseline = "reactive_longest_idle"
+candidate = "predictive_q20"
+
+[[variant]]
+name = "default"
+
+[[variant]]
+name = "migrate_after_1min"
+migrate_after_sec = 60
+
+[[variant]]
+name = "migrate_after_15min"
+migrate_after_sec = 900
+
+[[variant]]
+name = "no_safety_buffer"
+safety_buffer_sec = 0
+
+[[variant]]
+name = "safety_buffer_5min"
+safety_buffer_sec = 300
+
+[[variant]]
+name = "exact_runtimes"
+runtime_noise = 0.0
+
+[[variant]]
+name = "poor_runtime_guesses"
+runtime_noise = 0.5
+
+[[workload]]
+name = "hpo_medium"
+kind = "hpo"
+trials = 40
+runtime_classes = ["medium"]
+
+[[workload]]
+name = "arrivals_low"
+kind = "poisson"
+rate_per_hour = 3
+duration_hours = 6
+runtime_classes = ["short", "medium", "long"]
+
+[[policy]]
+name = "reactive_longest_idle"
+policy = "reactive_longest_idle"
+
+[[policy]]
+name = "predictive_q10"
+policy = "predictive"
+quantile = "q10"
+predictor = "M1"
+
+[[policy]]
+name = "predictive_q20"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1"
+
+[[policy]]
+name = "predictive_q50"
+policy = "predictive"
+quantile = "q50"
+predictor = "M1"
