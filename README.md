@@ -8,6 +8,7 @@ BACSE291 Innovative Design Project, SCOPE, VIT (2026–27). Team: Harith (dispat
 - [`docs/PRD.md`](docs/PRD.md): the full plan, member sections and binding contracts
 - [`docs/contract.md`](docs/contract.md): the shared data contract in plain words
 - [`docs/LLM_BUILD_PROMPT.md`](docs/LLM_BUILD_PROMPT.md): prompts for building each phase with an AI assistant
+- [`docs/runbook/database.md`](docs/runbook/database.md): MySQL setup and migrations
 - [`docs/runbook/network.md`](docs/runbook/network.md): network test and Tailscale setup
 
 ## Layout
@@ -16,7 +17,7 @@ idlegrid/
   common/      shared contract (models.py) + paths      [Harith]
   agent/       node agent on every laptop                [Arya]
   dispatcher/  coordinator server (prototype: app + mock cluster)  [Harith]
-  db/          database layer (prototype SQL in db/legacy)  [Amaan]
+  db/          MySQL engine, migrations (old prototype in db/legacy)  [Amaan]
   oracle/      idle-time prediction                      [Rejish]
   executor/    runs jobs, pause/resume                   [Ronit]
   packager/    job and result bundles                    [Ronit]
@@ -46,6 +47,13 @@ gridctl demo-run --type pi               # local pause/resume demo
 3. Open `http://<coordinator-ip>:8000`. Each real laptop shows up as a **Live laptop** card: HOST ACTIVE while its owner is using it, IDLE (RISKY) when idle, OFFLINE 15 s after its agent stops.
 
 Real laptops are never given jobs yet. That needs the idle predictor (Phase 3) and the real scheduler (Phase 1–2). Jobs still run on the simulated laptops.
+
+## Log laptop usage (all five laptops)
+```bash
+idlegrid-agent log-only                  # one row every 15 s, no server needed
+bash scripts/install_autostart_unix.sh   # start at login (Windows: scripts\install_autostart_windows.bat)
+```
+Rows go to `~/.idlegrid/usage/YYYY-MM-DD.csv`. Check that `user_inactivity_sec` is filled in: if it is empty, activity can't be read on that laptop. Linux needs an X11 session with `xprintidle` installed (Wayland is not supported yet).
 
 ## Contributing
 Feature branch → pull request → CI green (lint + tests on Windows, macOS, Linux) → one teammate's review. Contract changes follow [`docs/contract.md`](docs/contract.md). Never commit secrets: credentials come from `IDLEGRID_*` environment variables.

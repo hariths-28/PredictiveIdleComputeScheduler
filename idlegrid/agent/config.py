@@ -14,6 +14,8 @@ class NodeConfig:
         ram_idle_threshold: float = 80.0,
         user_inactivity_threshold_sec: int = 180,
         log_level: str = "INFO",
+        usage_dir: str = None,
+        preemption_action: str = "terminate",
     ):
         self.dispatcher_url = dispatcher_url
         self.node_id = node_id or self._generate_default_node_id()
@@ -22,6 +24,8 @@ class NodeConfig:
         self.ram_idle_threshold = ram_idle_threshold
         self.user_inactivity_threshold_sec = user_inactivity_threshold_sec
         self.log_level = log_level
+        self.usage_dir = usage_dir
+        self.preemption_action = preemption_action
 
     @staticmethod
     def _generate_default_node_id() -> str:
@@ -48,6 +52,8 @@ class NodeConfig:
             ram_idle_threshold=data.get("ram_idle_threshold", 80.0),
             user_inactivity_threshold_sec=data.get("user_inactivity_threshold_sec", 180),
             log_level=data.get("log_level", "INFO"),
+            usage_dir=data.get("usage_dir"),
+            preemption_action=data.get("preemption_action", "terminate"),
         )
 
     def to_dict(self) -> dict:
@@ -59,4 +65,6 @@ class NodeConfig:
             "ram_idle_threshold": self.ram_idle_threshold,
             "user_inactivity_threshold_sec": self.user_inactivity_threshold_sec,
             "log_level": self.log_level,
+            "usage_dir": self.usage_dir,
+            "preemption_action": self.preemption_action,
         }

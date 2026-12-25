@@ -34,8 +34,8 @@ console = Console(legacy_windows=False)
 DEFAULT_ENDPOINT = "http://localhost:8000"
 
 
-def format_status(status_str: str) -> Text:
-    status_str = str(status_str).upper()
+def format_status(status) -> Text:
+    status_str = str(getattr(status, "value", status)).upper()
     if status_str in ("COMPLETED", "SUCCESS"):
         return Text(f"● {status_str}", style="bold green")
     elif status_str in ("RUNNING", "RESUMING"):
@@ -44,6 +44,8 @@ def format_status(status_str: str) -> Text:
         return Text(f"⏸ {status_str}", style="bold yellow")
     elif status_str in ("QUEUED", "ASSIGNED"):
         return Text(f"⏳ {status_str}", style="bold blue")
+    elif status_str == "TIMED_OUT":
+        return Text(f"⏰ {status_str}", style="bold red")
     elif status_str in ("FAILED", "ERROR"):
         return Text(f"✖ {status_str}", style="bold red")
     elif status_str in ("CANCELLED",):
@@ -51,8 +53,8 @@ def format_status(status_str: str) -> Text:
     return Text(status_str, style="white")
 
 
-def format_node_status(status_str: str) -> Text:
-    status_str = str(status_str).upper()
+def format_node_status(status) -> Text:
+    status_str = str(getattr(status, "value", status)).upper()
     if status_str == "IDLE_SAFE":
         return Text("🟢 IDLE (SAFE)", style="bold green")
     elif status_str == "IDLE_RISKY":
@@ -60,7 +62,13 @@ def format_node_status(status_str: str) -> Text:
     elif status_str == "HOST_ACTIVE":
         return Text("🔴 HOST ACTIVE", style="bold red")
     elif status_str == "RUNNING_JOB":
-        return Text("⚡ BUSY COMPUTING", style="bold cyan")
+        return Text("⚡ RUNNING JOB", style="bold cyan")
+    elif status_str == "HOST_BUSY":
+        return Text("🟠 HOST BUSY", style="bold yellow")
+    elif status_str == "DRAINING":
+        return Text("🔶 DRAINING", style="bold yellow")
+    elif status_str == "UNSCHEDULABLE":
+        return Text("⛔ UNSCHEDULABLE", style="bold red")
     return Text(f"⚪ {status_str}", style="dim")
 
 
@@ -340,7 +348,7 @@ def demo_run_cmd(args):
     console.print("\n[bold red]⚡ [SIMULATION EVENT] Laptop host moved mouse / launched game![/]")
     console.print("[bold yellow]   Triggering instant preemption via psutil.Process.suspend()...[/]")
     runner.pause()
-    console.print(f"   ✓ Process paused! Host CPU freed immediately (Status: {runner.current_status})")
+    console.print(f"   ✓ Process paused! Host CPU freed immediately (Status: {runner.current_status.value})")
 
     # Stay paused for 2.5 seconds to demonstrate
     time.sleep(2.5)
@@ -351,11 +359,8 @@ def demo_run_cmd(args):
     console.print("[bold cyan]   Resuming process execution via psutil.Process.resume()...[/]")
     runner.resume()
 
-    # Wait for completion
-    if runner.controller:
-        runner.controller.wait()
-
-    res = runner.run_sync()  # Harvests packaged results
+    # Wait for the background run to finish. Calling run_sync() here would run the job a second time.
+    res = runner.wait()
 
     console.print("\n[bold green]3. Harvesting Output Artifacts...[/]")
     out_dir = Path(f"./demo_results/{res.job_id}")

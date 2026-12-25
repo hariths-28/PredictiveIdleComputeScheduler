@@ -50,7 +50,11 @@ class ProcessController:
         self._stdout_lines: List[str] = []
         self._stderr_lines: List[str] = []
 
-        self._pause_start_time: Optional[float] = None
+        self._pause_start_monotonic: Optional[float] = None
+        self._paused_total_monotonic: float = 0.0
+        self._started_monotonic: Optional[float] = None
+        self._timed_out: bool = False
+        self._cancel_requested: bool = False
         self._is_paused = False
         self._monitor_thread: Optional[threading.Thread] = None
         self._metric_thread: Optional[threading.Thread] = None
@@ -68,10 +72,32 @@ class ProcessController:
             except Exception as e:
                 logger.error(f"Error in status callback: {e}")
 
+    def active_seconds(self) -> float:
+        """Returns the actual compute execution time in seconds, excluding any paused time."""
+        if self._started_monotonic is None:
+            return 0.0
+        now = time.monotonic()
+        pause_start = self._pause_start_monotonic
+        paused_now = now - pause_start if pause_start is not None else 0.0
+        return max(0.0, now - self._started_monotonic - self._paused_total_monotonic - paused_now)
+
+    def _end_pause(self):
+        """Adds the pause that just ended to the pause totals."""
+        if self._pause_start_monotonic is not None:
+            self._paused_total_monotonic += time.monotonic() - self._pause_start_monotonic
+            self._pause_start_monotonic = None
+            self.metrics.total_pause_duration_sec = self._paused_total_monotonic
+        self._is_paused = False
+
     def start(self) -> bool:
         """Launches the process in the workspace directory."""
         try:
             self.metrics.start_time = time.time()
+            self._started_monotonic = time.monotonic()
+            self._paused_total_monotonic = 0.0
+            self._pause_start_monotonic = None
+            self._timed_out = False
+            self._cancel_requested = False
             self._update_status(JobStatus.RUNNING)
 
             # Ensure logs directory exists
@@ -189,7 +215,7 @@ class ProcessController:
             self.psutil_proc.suspend()
 
             self._is_paused = True
-            self._pause_start_time = time.time()
+            self._pause_start_monotonic = time.monotonic()
             self.metrics.pause_count += 1
             self._update_status(JobStatus.PAUSED)
 
@@ -219,12 +245,7 @@ class ProcessController:
                 except (psutil.NoSuchProcess, psutil.AccessDenied):
                     pass
 
-            if self._pause_start_time:
-                pause_duration = time.time() - self._pause_start_time
-                self.metrics.total_pause_duration_sec += pause_duration
-                self._pause_start_time = None
-
-            self._is_paused = False
+            self._end_pause()
             self._update_status(JobStatus.RUNNING)
 
             if self.log_callback:
@@ -239,6 +260,7 @@ class ProcessController:
 
     def terminate(self, force: bool = False):
         """Terminates or kills the process tree."""
+        self._cancel_requested = True
         self._stop_requested.set()
         if not self.psutil_proc:
             return
@@ -246,7 +268,16 @@ class ProcessController:
         try:
             # If paused, resume first so it can receive signals properly
             if self._is_paused:
-                self.resume()
+                try:
+                    self.psutil_proc.resume()
+                    for child in self.psutil_proc.children(recursive=True):
+                        try:
+                            child.resume()
+                        except (psutil.NoSuchProcess, psutil.AccessDenied):
+                            pass
+                except (psutil.NoSuchProcess, psutil.AccessDenied):
+                    pass
+                self._end_pause()
 
             children = []
             try:
@@ -268,23 +299,35 @@ class ProcessController:
             else:
                 self.psutil_proc.terminate()
 
-            self._update_status(JobStatus.CANCELLED)
+            if not self._timed_out:
+                self._update_status(JobStatus.CANCELLED)
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             pass
         except Exception as e:
             logger.error(f"Error terminating process: {e}")
 
     def wait(self, timeout: Optional[float] = None) -> int:
-        """Waits for process completion and updates final status and metrics."""
+        """Waits for process completion using active execution time for timeouts."""
         if not self.process:
             return -1
 
-        try:
-            self._exit_code = self.process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            logger.warning("Job timed out. Terminating...")
-            self.terminate(force=True)
-            self._exit_code = -9
+        while self.process.poll() is None:
+            if timeout is not None and self.active_seconds() > timeout:
+                logger.warning(
+                    f"Job ran for {self.active_seconds():.2f}s (pauses excluded), over its {timeout}s limit. Terminating..."
+                )
+                self._timed_out = True
+                self.terminate(force=True)
+                try:
+                    self._exit_code = self.process.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    self._exit_code = -9
+                break
+            time.sleep(0.05)
+
+        if not self._timed_out:
+            self._exit_code = self.process.returncode
+        self.metrics.active_seconds = self.active_seconds()
 
         self._stop_requested.set()
 
@@ -300,9 +343,13 @@ class ProcessController:
         if self.metrics.start_time:
             self.metrics.duration_seconds = self.metrics.end_time - self.metrics.start_time
 
-        if self._exit_code == 0:
+        if self._exit_code == 0 and not self._timed_out and not self._cancel_requested:
             self._update_status(JobStatus.COMPLETED)
-        elif self.status != JobStatus.CANCELLED:
+        elif self._timed_out:
+            self._update_status(JobStatus.TIMED_OUT)
+        elif self._cancel_requested or self.status == JobStatus.CANCELLED:
+            self._update_status(JobStatus.CANCELLED)
+        else:
             self._update_status(JobStatus.FAILED)
 
         return self._exit_code

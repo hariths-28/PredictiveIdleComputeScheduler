@@ -1,8 +1,15 @@
+import logging
+import os
+import re
+import subprocess
 import sys
 import time
 import platform
 import psutil
 import socket
+from typing import NamedTuple, Optional
+
+logger = logging.getLogger("NodeAgent.Metrics")
 
 # Windows idle time detection setup using ctypes
 if sys.platform == "win32":
@@ -12,10 +19,24 @@ if sys.platform == "win32":
         _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
 
 
-def get_user_inactivity_seconds() -> float:
-    """Returns the seconds elapsed since the last user mouse/keyboard input."""
-    if sys.platform == "win32":
-        try:
+class IdleReading(NamedTuple):
+    """Seconds since the last input, plus how it was measured (PRD section 5.1)."""
+
+    seconds: Optional[float]  # None = could not be read, which is not the same as "active now"
+    method: str
+    precision: str  # InputDetection value: "PRECISE" or "NONE"
+
+
+UNREADABLE = IdleReading(None, "none", "NONE")
+
+
+def read_user_inactivity() -> IdleReading:
+    """
+    Returns the time since the last user mouse/keyboard input.
+    Supports Windows (GetLastInputInfo), macOS (ioreg HIDIdleTime) and Linux on X11 (xprintidle).
+    """
+    try:
+        if sys.platform == "win32":
             lii = LASTINPUTINFO()
             lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
             if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
@@ -24,10 +45,34 @@ def get_user_inactivity_seconds() -> float:
                 # Handle tick count wraparound (every ~49.7 days)
                 if millis < 0:
                     millis += 2**32
-                return round(millis / 1000.0, 2)
-        except Exception:
-            pass
-    return 0.0
+                return IdleReading(round(millis / 1000.0, 2), "win32_getlastinputinfo", "PRECISE")
+
+        elif sys.platform == "darwin":
+            output = subprocess.check_output(
+                ["ioreg", "-c", "IOHIDSystem"], stderr=subprocess.DEVNULL, timeout=1
+            ).decode("utf-8", errors="replace")
+            match = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', output)  # nanoseconds
+            if match:
+                return IdleReading(round(int(match.group(1)) / 1e9, 2), "macos_ioreg", "PRECISE")
+
+        # On Wayland xprintidle only sees input sent to X11 apps, so its reading would be wrong.
+        elif sys.platform.startswith("linux") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
+            output = subprocess.check_output(["xprintidle"], stderr=subprocess.DEVNULL, timeout=1)
+            return IdleReading(round(int(output.strip()) / 1000.0, 2), "x11_xprintidle", "PRECISE")
+    except Exception as e:
+        logger.debug(f"Could not read user inactivity: {e}")
+    return UNREADABLE
+
+
+def get_battery_info() -> dict:
+    """Returns AC power state and battery percentage; None means no battery or unknown."""
+    try:
+        battery = psutil.sensors_battery()
+    except Exception:
+        battery = None
+    if battery is None:
+        return {"on_ac_power": None, "battery_percent": None}
+    return {"on_ac_power": battery.power_plugged, "battery_percent": round(battery.percent, 1)}
 
 
 class MetricsCollector:
@@ -44,11 +89,11 @@ class MetricsCollector:
         disk_info = psutil.disk_usage("/")
         net_info = psutil.net_io_counters()
 
-        inactivity_sec = get_user_inactivity_seconds()
+        idle = read_user_inactivity()
 
         # Determine node state
         state = self.determine_node_state(
-            cpu_usage=cpu_usage, ram_usage=memory_info.percent, inactivity_sec=inactivity_sec
+            cpu_usage=cpu_usage, ram_usage=memory_info.percent, inactivity_sec=idle.seconds
         )
 
         return {
@@ -67,18 +112,27 @@ class MetricsCollector:
                 "disk_free_gb": round(disk_info.free / (1024**3), 2),
                 "net_bytes_sent": net_info.bytes_sent,
                 "net_bytes_recv": net_info.bytes_recv,
-                "user_inactivity_sec": inactivity_sec,
+                "user_inactivity_sec": idle.seconds,
+                "input_method": idle.method,
+                "input_precision": idle.precision,
+                **get_battery_info(),
             },
         }
 
-    def determine_node_state(self, cpu_usage: float, ram_usage: float, inactivity_sec: float) -> str:
+    def determine_node_state(
+        self, cpu_usage: float, ram_usage: float, inactivity_sec: Optional[float]
+    ) -> str:
         """
         State determination logic:
-        - USER_ACTIVE: If user has moved mouse / used keyboard within user_inactivity_threshold_sec
+        - UNKNOWN: If user input cannot be read on this laptop
+        - USER_ACTIVE: If user has interacted within user_inactivity_threshold_sec
         - BUSY: If CPU usage or RAM usage exceeds idle thresholds
         - IDLE: System is quiet, low load, and no recent user interaction
         """
-        if sys.platform == "win32" and inactivity_sec < self.config.user_inactivity_threshold_sec:
+        if inactivity_sec is None:
+            return "UNKNOWN"
+
+        if inactivity_sec < self.config.user_inactivity_threshold_sec:
             return "USER_ACTIVE"
 
         if cpu_usage > self.config.cpu_idle_threshold or ram_usage > self.config.ram_idle_threshold:

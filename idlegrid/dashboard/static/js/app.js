@@ -76,8 +76,8 @@ const NODE_STATUS_VIEW = {
     HOST_ACTIVE:   { card: "host-active",   badge: "badge-host-active",   text: "🔴 HOST ACTIVE" },
     HOST_BUSY:     { card: "host-busy",     badge: "badge-host-busy",     text: "🟠 HOST BUSY" },
     RUNNING_JOB:   { card: "busy",          badge: "badge-busy",          text: "⚡ RUNNING JOB" },
-    DRAINING:      { card: "busy",          badge: "badge-busy",          text: "⏳ DRAINING" },
-    UNSCHEDULABLE: { card: "offline",       badge: "badge-offline",       text: "⛔ UNSCHEDULABLE" },
+    DRAINING:      { card: "draining",      badge: "badge-draining",      text: "🔶 DRAINING" },
+    UNSCHEDULABLE: { card: "unschedulable", badge: "badge-unschedulable",       text: "⛔ UNSCHEDULABLE" },
     OFFLINE:       { card: "offline",       badge: "badge-offline",       text: "⚫ OFFLINE" },
 };
 
@@ -95,6 +95,10 @@ function oracleHintFor(node) {
             return `🔥 <strong>Owner's own work is using the CPU</strong>`;
         case "RUNNING_JOB":
             return `⚙️ Running: <code>${escapeHtml(node.current_job_id || "Job")}</code>`;
+        case "DRAINING":
+            return `🔶 Finishing its running job, not accepting new ones`;
+        case "UNSCHEDULABLE":
+            return `⛔ <strong>Can't take jobs:</strong> keyboard/mouse activity can't be read`;
         case "OFFLINE":
             return `📴 <strong>No heartbeat</strong> in the last 15 s`;
         default:
@@ -182,6 +186,8 @@ function renderJobsTable(jobs) {
         if (st === "RUNNING") pillClass = "status-running";
         else if (st === "PAUSED") pillClass = "status-paused";
         else if (st === "COMPLETED") pillClass = "status-completed";
+        else if (st === "TIMED_OUT") pillClass = "status-timed-out";
+        else if (st === "CANCELLED") pillClass = "status-cancelled";
         else if (st === "FAILED") pillClass = "status-failed";
 
         const assignedText = job.assigned_hostname || job.assigned_node_id || "Routing...";
