@@ -7,13 +7,22 @@ as well as extracting workspaces on worker nodes and harvesting output artifacts
 import os
 import io
 import json
+import stat
 import zipfile
 from pathlib import Path
 from typing import List, Optional, Dict, Union
 import uuid
 import time
 
-from idlegrid.common.models import JobManifest, JobResult
+from idlegrid.common.models import JobKind, JobManifest, JobResult
+
+MAX_BUNDLE_BYTES = 200 * 1024**2
+MAX_UNPACKED_BYTES = 1024**3
+MAX_FILES = 10_000
+
+
+class BundleRejected(ValueError):
+    """The bundle is broken, too big or tries to write outside its folder."""
 
 
 class JobPackager:
@@ -29,6 +38,8 @@ class JobPackager:
         env_vars: Optional[Dict[str, str]] = None,
         timeout_seconds: int = 1800,
         estimated_runtime_sec: int = 60,
+        ram_required_mb: int = 1024,
+        kind: JobKind = JobKind.SCRIPT,
         output_bundle_path: Optional[Union[str, Path]] = None,
     ) -> bytes:
         """
@@ -75,6 +86,8 @@ class JobPackager:
             created_at=time.time(),
             timeout_seconds=timeout_seconds,
             estimated_runtime_sec=estimated_runtime_sec,
+            ram_required_mb=ram_required_mb,
+            kind=kind,
             requirements=requirements_list,
             env_vars=env_vars or {},
             files=packaged_files,
@@ -118,40 +131,59 @@ class JobUnpackager:
     """Extracts a job bundle onto a worker machine into an isolated workspace."""
 
     @staticmethod
+    def _open(bundle_source: Union[bytes, str, Path]) -> zipfile.ZipFile:
+        is_path = isinstance(bundle_source, (str, Path))
+        size = Path(bundle_source).stat().st_size if is_path else len(bundle_source)
+        if size > MAX_BUNDLE_BYTES:
+            raise BundleRejected(f"The bundle is over {MAX_BUNDLE_BYTES // 1024**2} MB")
+        try:
+            return zipfile.ZipFile(bundle_source if is_path else io.BytesIO(bundle_source))
+        except zipfile.BadZipFile as e:
+            raise BundleRejected("The bundle is not a zip file") from e
+
+    @staticmethod
+    def read_manifest(bundle_source: Union[bytes, str, Path]) -> JobManifest:
+        """Reads manifest.json without unpacking anything."""
+        with JobUnpackager._open(bundle_source) as zip_ref:
+            try:
+                manifest = JobManifest.model_validate_json(zip_ref.read("manifest.json"))
+            except KeyError as e:
+                raise BundleRejected("The bundle has no manifest.json") from e
+            except ValueError as e:
+                raise BundleRejected(f"manifest.json is invalid: {e}") from e
+            if manifest.entrypoint not in zip_ref.namelist():
+                raise BundleRejected(f"The bundle does not contain its script '{manifest.entrypoint}'")
+            return manifest
+
+    @staticmethod
+    def check_members(zip_ref: zipfile.ZipFile, dest_dir: Path) -> None:
+        """Raises BundleRejected unless every file is safe to unpack into dest_dir."""
+        members = zip_ref.infolist()
+        if len(members) > MAX_FILES:
+            raise BundleRejected(f"The bundle has more than {MAX_FILES} files")
+        if sum(m.file_size for m in members) > MAX_UNPACKED_BYTES:
+            raise BundleRejected(f"The bundle unpacks to more than {MAX_UNPACKED_BYTES // 1024**3} GB")
+        for member in members:
+            if not (dest_dir / member.filename).resolve().is_relative_to(dest_dir):
+                raise BundleRejected(f"Malicious zip traversal attempt detected: {member.filename}")
+            if stat.S_ISLNK(member.external_attr >> 16):
+                raise BundleRejected(f"The bundle contains a link: {member.filename}")
+
+    @staticmethod
     def extract_bundle(bundle_source: Union[bytes, str, Path], target_dir: Union[str, Path]) -> JobManifest:
         """
         Safely extracts the zip bundle into target_dir and returns the parsed JobManifest.
         Creates an 'output' directory in the workspace for script artifacts.
         """
+        manifest = JobUnpackager.read_manifest(bundle_source)
         dest_dir = Path(target_dir).resolve()
-        dest_dir.mkdir(parents=True, exist_ok=True)
-
-        if isinstance(bundle_source, (str, Path)):
-            zip_input = Path(bundle_source).resolve()
-            zip_ref = zipfile.ZipFile(zip_input, "r")
-        else:
-            zip_ref = zipfile.ZipFile(io.BytesIO(bundle_source), "r")
-
-        with zip_ref:
-            # Safety check: prevent zip path traversal
-            for member in zip_ref.namelist():
-                member_path = (dest_dir / member).resolve()
-                if not str(member_path).startswith(str(dest_dir)):
-                    raise ValueError(f"Malicious zip traversal attempt detected: {member}")
-
+        with JobUnpackager._open(bundle_source) as zip_ref:
+            JobUnpackager.check_members(zip_ref, dest_dir)
+            dest_dir.mkdir(parents=True, exist_ok=True)
             zip_ref.extractall(dest_dir)
-
-        manifest_path = dest_dir / "manifest.json"
-        if not manifest_path.exists():
-            raise FileNotFoundError("Bundle missing required 'manifest.json'")
-
-        with open(manifest_path, "r", encoding="utf-8") as f:
-            manifest_dict = json.load(f)
-            manifest = JobManifest(**manifest_dict)
 
         # Create output directory for user scripts to dump artifacts
         (dest_dir / "output").mkdir(exist_ok=True)
-
         return manifest
 
 
@@ -179,7 +211,7 @@ class ResultPackager:
                 for root, _, files in os.walk(output_dir):
                     for file in files:
                         full_path = Path(root) / file
-                        rel_path = full_path.relative_to(output_dir)
+                        rel_path = full_path.relative_to(output_dir).as_posix()
                         zip_file.write(full_path, arcname=f"output/{rel_path}")
                         artifact_list.append(f"output/{rel_path}")
 
@@ -239,7 +271,7 @@ class ResultUnpackager:
         with zip_ref:
             for member in zip_ref.namelist():
                 member_path = (dest_dir / member).resolve()
-                if not str(member_path).startswith(str(dest_dir)):
+                if not member_path.is_relative_to(dest_dir):
                     raise ValueError(f"Malicious zip traversal attempt detected: {member}")
             zip_ref.extractall(dest_dir)
 

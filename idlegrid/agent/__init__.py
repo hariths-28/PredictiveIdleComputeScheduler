@@ -1,5 +1,1 @@
-"""
-Node Agent Package - Client-side resource monitoring and heartbeat reporting.
-"""
-
-__version__ = "1.0.0"
+"""The node agent: runs on every laptop, watches whether its owner is using it, and runs jobs when not."""

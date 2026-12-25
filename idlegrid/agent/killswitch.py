@@ -1,144 +1,99 @@
-import time
+"""The kill switch: the owner comes back, the job stops at once (PRD 10.1.11).
+
+Checked four times a second. It acts on this laptop alone and never waits for the network, so it
+works just as fast when the dispatcher can't be reached.
+"""
+
+from __future__ import annotations
+
+import csv
 import logging
-from typing import Optional, List, Dict, Any, Callable
-import psutil
+import time
+from collections.abc import Callable
 
-logger = logging.getLogger("NodeAgent.KillSwitch")
+from idlegrid.agent.config import AgentConfig
+from idlegrid.agent.idle import IdleDetector
+from idlegrid.agent.metrics import Sample
+from idlegrid.agent.worker import Worker
+from idlegrid.common.timeutil import iso_utc
 
+logger = logging.getLogger("idlegrid.agent.killswitch")
 
-class PreemptionEvent:
-    def __init__(self, job_id: Optional[str], pid: int, action: str, reason: str, timestamp: float):
-        self.job_id = job_id
-        self.pid = pid
-        self.action = action
-        self.reason = reason
-        self.timestamp = timestamp
-
-    def to_dict(self) -> dict:
-        return {
-            "job_id": self.job_id,
-            "pid": self.pid,
-            "action": self.action,
-            "reason": self.reason,
-            "timestamp": self.timestamp,
-        }
+OFFLINE_GRACE_SEC = 60.0
 
 
 class KillSwitch:
-    """
-    The Preemption Engine ("Kill Switch") for Role 1.
-    Guarantees zero-lag for the machine owner: instantly suspends or terminates
-    borrowed background compute jobs the millisecond user activity is detected.
-    """
-
     def __init__(
         self,
-        default_action: str = "terminate",  # "terminate" or "suspend"
-        preemption_callback: Optional[Callable[[PreemptionEvent], None]] = None,
+        cfg: AgentConfig,
+        detector: IdleDetector,
+        worker: Worker,
+        latest_sample: Callable[[], Sample | None],
+        dispatcher_silent_sec: Callable[[], float] = lambda: 0.0,
     ):
-        self.default_action = default_action
-        self.preemption_callback = preemption_callback
-        # Dictionary of monitored jobs: pid -> {"job_id": str, "registered_at": float}
-        self.monitored_jobs: Dict[int, Dict[str, Any]] = {}
-        self.preemption_history: List[PreemptionEvent] = []
+        self.cfg = cfg
+        self.detector = detector
+        self.worker = worker
+        self.latest_sample = latest_sample
+        self.dispatcher_silent_sec = dispatcher_silent_sec
+        self.latency_file = cfg.metrics_dir / "pause_latency.csv"
 
-    def register_job(self, pid: int, job_id: Optional[str] = None) -> bool:
-        """Registers a compute job PID to be guarded by the Kill Switch."""
-        if not psutil.pid_exists(pid):
-            logger.warning(f"Cannot register PID {pid}: Process does not exist.")
+    def reason_to_pause(self, inactivity_sec: float | None) -> str | None:
+        """Why the job may not run right now, or None."""
+        cfg, sample = self.cfg, self.latest_sample()
+        if (
+            not cfg.dedicated_mode
+            and inactivity_sec is not None
+            and inactivity_sec < cfg.pause_if_inactivity_below_sec
+        ):
+            return "owner input"
+        if not cfg.accepting_jobs:
+            return "sharing switched off"
+        if sample is not None:
+            if sample.host_state == "UNKNOWN":
+                return "input can't be read"
+            if cfg.pause_on_host_busy and sample.host_state == "BUSY":
+                return "owner's programs are busy"
+            if cfg.require_ac_power and sample.on_ac_power is False:
+                return "on battery"
+        return None
+
+    def step(self) -> None:
+        if self.worker.is_running():
+            inactivity = self.detector.seconds_since_input()
+            if reason := self.reason_to_pause(inactivity):
+                self._pause(reason, inactivity)
+        elif attempt := self.worker.paused_attempt():
+            paused_for = time.time() - attempt.paused_at
+            limit = self.cfg.migrate_after_sec + OFFLINE_GRACE_SEC
+            if paused_for > limit and self.dispatcher_silent_sec() > limit:
+                # Nobody can tell us to stop, but by now the job has been given to another laptop.
+                self.worker.abort(attempt.attempt_id, "aborted_offline")
+            elif not attempt.manual_pause and self._owner_is_away():
+                self.worker.resume()
+
+    def _owner_is_away(self) -> bool:
+        inactivity = self.detector.seconds_since_input()
+        if self.reason_to_pause(inactivity):
             return False
+        if self.cfg.dedicated_mode:
+            return True
+        return inactivity is not None and inactivity >= self.cfg.resume_after_idle_sec
 
-        self.monitored_jobs[pid] = {"job_id": job_id or f"job-{pid}", "registered_at": time.time()}
-        logger.info(f"Registered compute job PID {pid} (Job ID: {job_id or pid}) under Kill Switch guard.")
-        return True
+    def _pause(self, reason: str, inactivity: float | None) -> None:
+        started = time.monotonic()
+        if not self.worker.pause():
+            return
+        took = time.monotonic() - started
+        logger.info("Job paused in %.0f ms: %s", took * 1000, reason)
+        if reason == "owner input":
+            self._record_latency((inactivity or 0.0) + took)
 
-    def unregister_job(self, pid: int):
-        """Removes a job from the guard list (e.g., when completed naturally)."""
-        if pid in self.monitored_jobs:
-            del self.monitored_jobs[pid]
-            logger.debug(f"Unregistered PID {pid} from Kill Switch.")
-
-    def has_active_jobs(self) -> bool:
-        """Returns True if there are currently running jobs being monitored."""
-        # Clean up already exited PIDs
-        alive_pids = [pid for pid in self.monitored_jobs if psutil.pid_exists(pid)]
-        self.monitored_jobs = {pid: self.monitored_jobs[pid] for pid in alive_pids}
-        return len(self.monitored_jobs) > 0
-
-    def trigger_preemption(
-        self, reason: str = "User presence detected", action: Optional[str] = None
-    ) -> List[PreemptionEvent]:
-        """
-        Executes immediate preemption on all registered compute jobs.
-        Terminates or suspends the entire process tree to guarantee zero host lag.
-        """
-        action = action or self.default_action
-        events = []
-        start_time = time.time()
-
-        for pid, meta in list(self.monitored_jobs.items()):
-            if not psutil.pid_exists(pid):
-                self.unregister_job(pid)
-                continue
-
-            try:
-                parent = psutil.Process(pid)
-                # Include all spawned children in process tree
-                children = parent.children(recursive=True)
-                targets = children + [parent]
-
-                if action == "suspend":
-                    for proc in targets:
-                        try:
-                            proc.suspend()
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            pass
-                    logger.warning(f"[KILL SWITCH ACTIVATED] SUSPENDED process tree for PID {pid} ({reason})")
-
-                else:  # terminate
-                    for proc in targets:
-                        try:
-                            proc.terminate()
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            pass
-                    # Wait briefly for graceful exit, then kill if stubborn
-                    _, alive = psutil.wait_procs(targets, timeout=0.2)
-                    for proc in alive:
-                        try:
-                            proc.kill()
-                        except (psutil.NoSuchProcess, psutil.AccessDenied):
-                            pass
-                    logger.warning(
-                        f"[KILL SWITCH ACTIVATED] TERMINATED process tree for PID {pid} ({reason})"
-                    )
-
-                event = PreemptionEvent(
-                    job_id=meta["job_id"], pid=pid, action=action, reason=reason, timestamp=time.time()
-                )
-                self.preemption_history.append(event)
-                events.append(event)
-
-                if self.preemption_callback:
-                    self.preemption_callback(event)
-
-            except (psutil.NoSuchProcess, psutil.AccessDenied) as e:
-                logger.error(f"Error preempting PID {pid}: {e}")
-            finally:
-                if action == "terminate":
-                    self.unregister_job(pid)
-
-        duration_ms = round((time.time() - start_time) * 1000, 2)
-        if events:
-            logger.info(f"Kill Switch executed across {len(events)} job(s) in {duration_ms}ms.")
-
-        return events
-
-    def on_state_update(self, current_state: str, inactivity_sec: float) -> List[PreemptionEvent]:
-        """
-        Called on every monitoring cycle.
-        If user becomes active while jobs are running, instantly triggers preemption.
-        """
-        if current_state == "USER_ACTIVE" and self.has_active_jobs():
-            reason = f"User input detected (inactivity {inactivity_sec}s < threshold)"
-            return self.trigger_preemption(reason=reason)
-        return []
+    def _record_latency(self, latency_sec: float) -> None:
+        """From the owner's input to the job standing still: the pause-latency result in the paper."""
+        self.latency_file.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.latency_file, "a", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f, lineterminator="\n")
+            if f.tell() == 0:
+                writer.writerow(["ts_utc", "latency_sec", "method"])
+            writer.writerow([iso_utc(time.time()), round(latency_sec, 3), self.detector.method])

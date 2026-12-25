@@ -35,12 +35,12 @@ include = ["idlegrid*"]
 
 [tool.setuptools.package-data]
 "idlegrid.dashboard" = ["templates/*.html", "static/css/*.css", "static/js/*.js"]
-"idlegrid.agent" = ["default_config.json"]
 "idlegrid.db" = ["migrations/*.sql"]
 "idlegrid.db.legacy" = ["*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["tests"]
 addopts = "--import-mode=importlib -p no:cacheprovider"
 markers = ["mysql: needs a MySQL server (IDLEGRID_DB_URL)"]
 
