@@ -39,11 +39,11 @@ from idlegrid.packager.bundle import BundleRejected, JobPackager, JobUnpackager
 
 logger = logging.getLogger("idlegrid.dispatcher.jobs")
 
-# Dashboard demo buttons: script, name, rough runtime in seconds.
+# Dashboard demo buttons: script, its arguments, name, rough runtime in seconds.
 PRESETS = {
-    "pi": ("monte_carlo_pi.py", "Monte Carlo Pi", 20),
-    "matrix": ("matrix_stress.py", "Matrix stress test", 30),
-    "ml": ("tabular_ml_train.py", "Random forest training", 30),
+    "pi": ("monte_carlo_pi.py", ["200000000"], "Monte Carlo Pi", 40),
+    "matrix": ("matrix_stress.py", ["1200", "100"], "Matrix stress test", 30),
+    "ml": ("tabular_ml_train.py", ["100000", "300"], "Random forest training", 30),
 }
 MAX_RUNTIME_ESTIMATE_SEC = 86_400
 MAX_RAM_MB = 8192
@@ -79,9 +79,9 @@ class JobService:
     def submit_preset(self, preset: str, user: UserRow) -> JobRow:
         if preset not in PRESETS:
             raise ApiError(400, "unknown_preset", f"Choose one of {', '.join(PRESETS)}")
-        script, name, runtime = PRESETS[preset]
+        script, args, name, runtime = PRESETS[preset]
         bundle = JobPackager.create_bundle(
-            EXAMPLE_JOBS_DIR / script, job_name=name, estimated_runtime_sec=runtime
+            EXAMPLE_JOBS_DIR / script, job_name=name, args=args, estimated_runtime_sec=runtime
         )
         return self.submit_bundle(io.BytesIO(bundle), user)
 

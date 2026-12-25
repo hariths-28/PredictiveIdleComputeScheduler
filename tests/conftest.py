@@ -6,12 +6,14 @@ from support import Server, empty_tables, fresh_database, wait_until
 
 @pytest.fixture(scope="session")
 def migrated_engine():
+    from idlegrid.db.engine import get_engine
     from idlegrid.db.migrate import apply_migrations
 
-    engine = fresh_database("idlegrid_test_integration")
-    apply_migrations(engine)
-    yield engine
-    engine.dispose()
+    with fresh_database("idlegrid_test") as url:
+        engine = get_engine(url)
+        apply_migrations(engine)
+        yield engine
+        engine.dispose()
 
 
 @pytest.fixture

@@ -22,13 +22,11 @@ def objective(params):
 def optuna_database():
     from optuna.storages import RDBStorage
 
-    engine = fresh_database("idlegrid_test_optuna")
-    url = engine.url.render_as_string(hide_password=False)
-    engine.dispose()
-    storage = RDBStorage(url)
-    with pytest.MonkeyPatch.context() as patch:
+    with fresh_database("idlegrid_test_optuna") as url, pytest.MonkeyPatch.context() as patch:
+        storage = RDBStorage(url)
         patch.setattr("idlegrid.dispatcher.app.get_optuna_storage", lambda: storage)
         yield
+        storage.engine.dispose()
 
 
 @pytest.fixture

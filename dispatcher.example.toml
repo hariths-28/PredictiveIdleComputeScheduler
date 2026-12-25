@@ -1,0 +1,35 @@
+# Copy to dispatcher.toml next to where you start idlegrid-dispatcher. Every line is optional; these are the
+# defaults. The database address is never written here: it comes from IDLEGRID_DB_URL.
+
+[server]
+bind_host = "0.0.0.0"
+port = 8000
+data_dir = "./data"               # job files, results and logs
+
+[scheduler]
+policy = "reactive_longest_idle"  # or "predictive", "fifo_any", "random"
+tick_sec = 2.0
+heartbeat_interval_sec = 5.0
+offline_after_sec = 15.0          # no heartbeat for this long: the laptop is offline
+lost_grace_sec = 60.0             # and this much longer: its job starts again elsewhere
+migrate_after_sec = 300.0         # paused this long: the job moves to another laptop
+resume_after_idle_sec = 120.0     # owner away this long: the paused job goes on
+safe_window_sec = 1200.0          # predicted free this long: "Idle, likely to stay"
+expected_worker_env_hash = ""     # if set, laptops with other package versions get no jobs
+
+[policy.predictive]
+quantile = "q20"
+safety_factor = 1.1
+safety_buffer_sec = 60.0
+starvation_after_sec = 900.0
+prefer_precise = true
+
+[oracle]
+enabled = true
+model_dir = "./data/models"
+refresh_sec = 30.0
+history_days = 7
+
+[dev]
+sim_nodes = 0
+sim_pattern = "manual"            # or "random": simulated owners come and go by themselves

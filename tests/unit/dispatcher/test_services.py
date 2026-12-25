@@ -6,6 +6,7 @@ import pytest
 from factories import prediction
 from pydantic import ValidationError
 
+from idlegrid.common.paths import REPO_ROOT
 from idlegrid.dispatcher.config import DispatcherConfig, load_config
 from idlegrid.dispatcher.errors import ApiError
 from idlegrid.dispatcher.policies import POLICIES, make_policy
@@ -26,6 +27,10 @@ def test_settings_from_file_and_environment(tmp_path, monkeypatch):
     )
     monkeypatch.setenv("IDLEGRID_PORT", "9001")
     assert load_config(path).server.port == 9001
+
+
+def test_the_example_file_shows_the_defaults():
+    assert load_config(REPO_ROOT / "dispatcher.example.toml") == DispatcherConfig()
 
 
 def test_a_mistyped_policy_is_refused(tmp_path):

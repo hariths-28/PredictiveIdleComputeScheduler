@@ -64,4 +64,6 @@ jobs:
       - run: pip install -e . --no-deps
       - name: Create the Optuna test database
         run: python -c "import pymysql; c = pymysql.connect(host='127.0.0.1', user='root', password='root'); c.cursor().execute('CREATE DATABASE IF NOT EXISTS idlegrid_optuna_test')"
+      - name: Install a browser for the dashboard test
+        run: pip install playwright==1.66.1 && playwright install --with-deps chromium
       - run: pytest tests -q

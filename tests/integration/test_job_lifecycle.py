@@ -78,6 +78,7 @@ def test_owner_stays_so_the_job_moves_to_another_laptop(cfg, fleet, submit, job)
     assert [a["status"] for a in done["attempts"]] == ["MIGRATED", "COMPLETED"]
     assert done["attempts"][0]["end_reason"] == "owner_active"
     assert done["wasted_seconds"] > 0
+    assert done["attempts"][0]["total_pause_duration_sec"] == pytest.approx(1.2, abs=0.7)
     wait_until(lambda: laptops.agents[first].worker.current is None)
 
 

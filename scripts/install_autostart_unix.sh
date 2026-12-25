@@ -1,10 +1,17 @@
 #!/bin/bash
 # ========================================================
-# Phase 0 (A-P0-2): start the usage logger at login (macOS / Linux)
-# Run with the project's virtual environment activated.
+# Start IdleGrid at login (macOS / Linux). Run with the project's virtual environment activated.
+#   install_autostart_unix.sh            only log usage, no jobs
+#   install_autostart_unix.sh run        share this laptop (after: idlegrid-agent connect)
 # Rows go to ~/.idlegrid/usage/YYYY-MM-DD.csv
 # ========================================================
 set -e
+
+MODE="${1:-log-only}"
+if [ "$MODE" != "log-only" ] && [ "$MODE" != "run" ]; then
+    echo "[ERROR] Use log-only or run, not $MODE"
+    exit 1
+fi
 
 # Full path of the active Python, because the login session does not activate the venv.
 PYTHON="$(python3 -c 'import sys; print(sys.executable)')"
@@ -30,7 +37,7 @@ Darwin)
         <string>$PYTHON</string>
         <string>-m</string>
         <string>idlegrid.agent</string>
-        <string>log-only</string>
+        <string>$MODE</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -49,12 +56,12 @@ Linux)
     cat <<EOF > "$DESKTOP_FILE"
 [Desktop Entry]
 Type=Application
-Exec="$PYTHON" -m idlegrid.agent log-only
+Exec="$PYTHON" -m idlegrid.agent $MODE
 Hidden=false
 NoDisplay=false
 X-GNOME-Autostart-enabled=true
-Name=IdleGrid Usage Logger
-Comment=Logs laptop usage every 15 s for the IdleGrid idle-time model
+Name=IdleGrid
+Comment=IdleGrid agent ($MODE)
 EOF
     echo "[SUCCESS] Autostart entry created at $DESKTOP_FILE. It starts at your next login."
     ;;

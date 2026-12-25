@@ -43,6 +43,7 @@ def minimal_env(job_env: dict[str, str], max_job_cores: int | None = None) -> di
     """The complete environment for a job's process."""
     check_job_env(job_env)
     env = {name: os.environ[name] for name in INHERITED_ENV if name in os.environ}
+    env |= {name: os.environ[name] for name in THREAD_COUNT_ENV if name in os.environ}
     env |= {"PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8", "IDLEGRID_JOB": "1"}
     if max_job_cores:
         env |= dict.fromkeys(THREAD_COUNT_ENV, str(max_job_cores))

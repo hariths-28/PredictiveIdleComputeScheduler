@@ -34,7 +34,7 @@ idlegrid-dispatcher = "idlegrid.dispatcher.__main__:main"
 include = ["idlegrid*"]
 
 [tool.setuptools.package-data]
-"idlegrid.dashboard" = ["templates/*.html", "static/css/*.css", "static/js/*.js"]
+"idlegrid.dashboard" = ["templates/*.html", "static/css/*.css", "static/fonts/*", "static/js/*.js", "static/js/pages/*.js"]
 "idlegrid.db" = ["migrations/*.sql"]
 "idlegrid.db.legacy" = ["*.sql"]
 

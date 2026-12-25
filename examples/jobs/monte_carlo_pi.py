@@ -91,4 +91,4 @@ if __name__ == "__main__":
             samples = int(sys.argv[1])
         except ValueError:
             pass
-    run_monte_carlo(total_samples=samples, checkpoint_interval=samples // 5)
+    run_monte_carlo(total_samples=samples, checkpoint_interval=samples // 20)

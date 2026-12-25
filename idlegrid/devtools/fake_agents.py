@@ -6,6 +6,7 @@ its jobs. Only the keyboard and mouse are fake. That makes the whole system test
 
 from __future__ import annotations
 
+import os
 import random
 import threading
 import time
@@ -108,6 +109,8 @@ def simulation_token(engine: Engine) -> str:
 
 
 def start_fleet(engine: Engine, cfg: DispatcherConfig) -> FakeFleet:
+    # These laptops share one processor. If every job used all its cores, they would slow each other down.
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
     fleet = FakeFleet(
         url=f"http://127.0.0.1:{cfg.server.port}",
         token=simulation_token(engine),

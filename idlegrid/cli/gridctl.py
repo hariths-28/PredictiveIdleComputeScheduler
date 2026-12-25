@@ -104,7 +104,7 @@ def show(args, data, render) -> None:
 def make_table(title: str, *columns: str) -> Table:
     table = Table(title=title, border_style="cyan")
     for column in columns:
-        table.add_column(column)
+        table.add_column(column, no_wrap=column in ("Job", "ID", "Study", "Status"))
     return table
 
 
@@ -311,24 +311,12 @@ def power(node: dict) -> str:
 
 
 def render_nodes(nodes: list[dict]) -> Table:
-    table = make_table(
-        "Laptops",
-        "ID",
-        "Laptop",
-        "Owner",
-        "System",
-        "Status",
-        "Owner state",
-        "Power",
-        "Speed",
-        "Idle for",
-        "Job",
-    )
+    table = make_table("Laptops", "ID", "Laptop", "Status", "Power", "Speed", "Likely free", "Job")
     for n in nodes:
         table.add_row(
-            n["node_id"], cell(n["hostname"]), cell(n["owner_name"]), cell(n["os"]),
-            format_node_status(n["status"]), cell(n["host_state"]), power(n),
-            f"{n['perf_score']:.2f}" if n["perf_score"] else "-", window(n), cell(n["current_job_id"]),
+            n["node_id"], cell(f"{n['hostname']} ({n['os']}, {n['owner_name']})"),
+            format_node_status(n["status"]), power(n), f"{n['perf_score']:.2f}" if n["perf_score"] else "-",
+            window(n), cell(n["current_job_id"]),
         )  # fmt: skip
     return table
 
