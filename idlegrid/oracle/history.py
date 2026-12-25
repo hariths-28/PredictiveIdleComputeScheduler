@@ -160,8 +160,12 @@ class NodeHistory:
         if sessions:
             self._closed += sessions[:-1]
             self._tail_sessions = sessions[-1:]
-            first = next(i for i, row in enumerate(tail) if row.ts_utc >= sessions[-1].start)
-            self._tail = tail[max(0, first - 1) :]  # one earlier sample decides where the session starts
+            available = [is_available(row, self.require_ac) for row in tail]
+            first = next(i for i, row in enumerate(tail) if available[i] and row.ts_utc >= sessions[-1].start)
+            # The sample just before decides where the session starts, unless there was a gap in between.
+            if first > 0 and not available[first - 1]:
+                first -= 1
+            self._tail = tail[first:]
         else:
             self._tail = tail[-1:]
 

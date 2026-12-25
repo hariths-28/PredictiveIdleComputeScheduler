@@ -3,10 +3,6 @@
 name = "synthetic-ablation"
 seeds = 2
 
-[data] and [period]; everything else stays. See experiments/README.md.
-name = "synthetic-main"
-seeds = 5
-
 [data]
 source = "synthetic"      # synthetic | files | database
 tz_offset_min = 330       # the days below are on this clock (India)

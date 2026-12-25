@@ -151,13 +151,14 @@ class Simulator:
         }
         while self._heap and self.finished < len(self.workload.jobs):
             if self._heap[0][0] > self.end:
-                self.now = self.end
                 break
             self.now, kind, _, subject = heapq.heappop(self._heap)
             handlers[Event(kind)](subject)
             # Handle everything that happens at this same moment before assigning jobs.
             if not self._heap or self._heap[0][0] > self.now:
                 self._schedule()
+        if self.finished < len(self.workload.jobs):
+            self.now = self.end  # out of time
         for attempt in self.attempts:  # still running when the simulation stops
             if attempt.status == AttemptStatus.RUNNING:
                 attempt.active_seconds += self.now - attempt.resumed_at

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import itertools
+import multiprocessing
 import os
 import tomllib
 from collections.abc import Mapping, Sequence
@@ -193,7 +194,9 @@ def run_study(study: Study, processes: int | None = None) -> pd.DataFrame:
     processes = processes or os.cpu_count() or 1
     if processes == 1:
         return pd.DataFrame([study.run(s) for s in scenarios])
-    with ProcessPoolExecutor(processes, initializer=_start_worker, initargs=(study,)) as pool:
+    # "spawn" works the same on every system; "fork" can hang after scikit-learn has used threads.
+    context = multiprocessing.get_context("spawn")
+    with ProcessPoolExecutor(processes, context, initializer=_start_worker, initargs=(study,)) as pool:
         return pd.DataFrame(pool.map(_run_in_worker, scenarios, chunksize=20))
 
 
