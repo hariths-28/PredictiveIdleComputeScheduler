@@ -298,6 +298,12 @@ body {
 .node-card.host-busy {
     border-left: 4px solid #fb923c;
 }
+.node-card.draining {
+    border-left: 4px solid #fbbf24;
+}
+.node-card.unschedulable {
+    border-left: 4px solid #ef4444;
+}
 .node-card.offline {
     border-left: 4px solid var(--text-muted);
     opacity: 0.6;
@@ -353,6 +359,16 @@ body {
     background: rgba(251, 146, 60, 0.2);
     color: #fb923c;
     border: 1px solid rgba(251, 146, 60, 0.4);
+}
+.badge-draining {
+    background: rgba(251, 191, 36, 0.2);
+    color: #fde047;
+    border: 1px solid rgba(251, 191, 36, 0.4);
+}
+.badge-unschedulable {
+    background: rgba(239, 68, 68, 0.2);
+    color: #f87171;
+    border: 1px solid rgba(239, 68, 68, 0.4);
 }
 .badge-offline {
     background: rgba(148, 163, 184, 0.15);
@@ -595,6 +611,14 @@ body {
 .status-completed {
     background: rgba(16, 185, 129, 0.2);
     color: #10b981;
+}
+.status-timed-out {
+    background: rgba(239, 68, 68, 0.25);
+    color: #ef4444;
+}
+.status-cancelled {
+    background: rgba(168, 85, 247, 0.2);
+    color: #c084fc;
 }
 .status-failed {
     background: rgba(244, 63, 94, 0.2);
