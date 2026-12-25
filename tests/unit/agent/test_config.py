@@ -51,4 +51,5 @@ def test_the_file_with_the_token_is_private(tmp_path):
 
 
 def test_the_token_is_never_printed(tmp_path):
-    assert "s3cret" not in repr(AgentConfig(token="s3cret", data_dir=tmp_path))
+    made_up = "made-up-value"
+    assert made_up not in repr(AgentConfig(token=made_up, data_dir=tmp_path))
