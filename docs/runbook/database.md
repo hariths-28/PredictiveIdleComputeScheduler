@@ -14,8 +14,17 @@ CREATE DATABASE IF NOT EXISTS idlegrid_optuna
   CHARACTER SET utf8mb4;
 ```
 
-The database account and its privileges are managed separately. Set `IDLEGRID_OPTUNA_DB_URL` to a URL
-that selects this database before enabling Optuna storage.
+The account in `IDLEGRID_DB_URL` needs all privileges on both databases:
+
+```sql
+CREATE DATABASE IF NOT EXISTS idlegrid CHARACTER SET utf8mb4;
+CREATE USER IF NOT EXISTS 'idlegrid'@'localhost' IDENTIFIED BY '<password>';
+GRANT ALL ON idlegrid.* TO 'idlegrid'@'localhost';
+GRANT ALL ON idlegrid_optuna.* TO 'idlegrid'@'localhost';
+```
+
+The dispatcher finds `idlegrid_optuna` by itself when it is on the same server with the same login.
+Set `IDLEGRID_OPTUNA_DB_URL` only if it is somewhere else.
 
 ## Configure the application database
 
@@ -35,6 +44,8 @@ If the password contains URL-reserved characters, URL-encode it before placing i
 
 ## Apply migrations
 
+`idlegrid-dispatcher` does this by itself when it starts. To do it by hand:
+
 From the repository root, after installing the Dispatcher dependencies, run:
 
 ```powershell
@@ -46,3 +57,24 @@ migration in `schema_migrations`. Re-running the command reports that the schema
 override the environment URL for one invocation, pass `--db-url` followed by the database URL.
 
 Never edit an applied migration. Add a new numbered SQL file for later schema changes.
+
+## Users
+
+Everyone who shares a laptop or submits jobs needs a token. It is printed once and stored only as a hash.
+
+```bash
+python -m idlegrid.db.admin create-user --name Harith --admin
+python -m idlegrid.db.admin create-user --name Arya
+python -m idlegrid.db.admin rotate-token --name Arya     # if it was lost or leaked
+python -m idlegrid.db.admin list-users
+```
+
+A replaced token can still work for up to a minute, because the dispatcher remembers checked tokens that long.
+
+## Export data for analysis
+
+```bash
+python -m idlegrid.db.export usage --from 2026-12-01 --to 2027-01-01 --out usage.csv --pseudonymise
+```
+
+`usage` can also be `jobs`, `attempts` or `events`. `--pseudonymise` replaces laptop IDs by N1, N2, and so on.
