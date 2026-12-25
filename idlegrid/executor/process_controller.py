@@ -3,18 +3,22 @@ Process Controller for sandboxed execution of compute jobs.
 Manages the process tree, log streaming, and instant preemption (suspend/resume) via psutil.
 """
 
-import os
+import json
 import time
 import subprocess
 import threading
 import logging
+from collections import deque
 from pathlib import Path
 from typing import Optional, Callable, List, Dict
 import psutil
 
 from idlegrid.common.models import JobStatus, ExecutionMetrics
+from idlegrid.executor.platform import command_prefix, limit_process, minimal_env, popen_kwargs
 
 logger = logging.getLogger("GridExecutor.ProcessController")
+
+KEPT_LOG_LINES = 5000  # kept in memory per stream; the log files hold everything
 
 
 class ProcessController:
@@ -30,13 +34,14 @@ class ProcessController:
         env: Optional[Dict[str, str]] = None,
         log_callback: Optional[Callable[[str, str], None]] = None,  # (stream_type, text)
         status_callback: Optional[Callable[[JobStatus], None]] = None,
+        low_priority: bool = False,
+        max_job_cores: Optional[int] = None,
     ):
         self.command = command
         self.cwd = Path(cwd).resolve()
-        self.env = os.environ.copy()
-        self.env["PYTHONUNBUFFERED"] = "1"
-        if env:
-            self.env.update(env)
+        self.env = minimal_env(env or {}, max_job_cores)
+        self.low_priority = low_priority
+        self.max_job_cores = max_job_cores
 
         self.log_callback = log_callback
         self.status_callback = status_callback
@@ -47,12 +52,13 @@ class ProcessController:
         self.status = JobStatus.QUEUED
         self.metrics = ExecutionMetrics()
 
-        self._stdout_lines: List[str] = []
-        self._stderr_lines: List[str] = []
+        self._stdout_lines: deque[str] = deque(maxlen=KEPT_LOG_LINES)
+        self._stderr_lines: deque[str] = deque(maxlen=KEPT_LOG_LINES)
 
         self._pause_start_monotonic: Optional[float] = None
         self._paused_total_monotonic: float = 0.0
         self._started_monotonic: Optional[float] = None
+        self._ended_monotonic: Optional[float] = None
         self._timed_out: bool = False
         self._cancel_requested: bool = False
         self._is_paused = False
@@ -63,6 +69,9 @@ class ProcessController:
 
         self.stdout_log_path = self.cwd / "stdout.log"
         self.stderr_log_path = self.cwd / "stderr.log"
+        # Both streams in the order they arrived. The agent sends this file to the dispatcher.
+        self.combined_log_path = self.cwd / "combined.log"
+        self._combined_lock = threading.Lock()
 
     def _update_status(self, new_status: JobStatus):
         self.status = new_status
@@ -76,7 +85,7 @@ class ProcessController:
         """Returns the actual compute execution time in seconds, excluding any paused time."""
         if self._started_monotonic is None:
             return 0.0
-        now = time.monotonic()
+        now = self._ended_monotonic or time.monotonic()
         pause_start = self._pause_start_monotonic
         paused_now = now - pause_start if pause_start is not None else 0.0
         return max(0.0, now - self._started_monotonic - self._paused_total_monotonic - paused_now)
@@ -96,6 +105,7 @@ class ProcessController:
             self._started_monotonic = time.monotonic()
             self._paused_total_monotonic = 0.0
             self._pause_start_monotonic = None
+            self._ended_monotonic = None
             self._timed_out = False
             self._cancel_requested = False
             self._update_status(JobStatus.RUNNING)
@@ -104,17 +114,23 @@ class ProcessController:
             self.cwd.mkdir(parents=True, exist_ok=True)
 
             self.process = subprocess.Popen(
-                self.command,
+                command_prefix(self.low_priority) + self.command,
                 cwd=str(self.cwd),
                 env=self.env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,
-                universal_newlines=True,
+                **popen_kwargs(),
             )
 
             self.psutil_proc = psutil.Process(self.process.pid)
+            self._write_pid_file()
+            try:
+                limit_process(self.psutil_proc, self.low_priority, self.max_job_cores)
+            except (psutil.Error, OSError) as e:
+                logger.warning(f"Could not lower the job's priority: {e}")
 
             # Start reader threads for stdout and stderr
             self._stdout_thread = threading.Thread(
@@ -141,12 +157,31 @@ class ProcessController:
             logger.error(f"Execution startup failed: {e}")
             return False
 
+    def _write_pid_file(self):
+        """Lets a restarted agent find and stop a job that its previous run left behind."""
+        try:
+            created = self.psutil_proc.create_time()
+        except psutil.NoSuchProcess:
+            return  # already finished
+        pid_file = self.cwd / ".pid"
+        pid_file.write_text(json.dumps({"pid": self.process.pid, "create_time": created}), encoding="utf-8")
+
+    def _write_combined(self, text: str):
+        with self._combined_lock, open(self.combined_log_path, "a", encoding="utf-8", newline="") as f:
+            f.write(text)
+
+    def _log_event(self, text: str):
+        """Adds a line of our own, such as a pause, to the job's log."""
+        self._write_combined(text)
+        if self.log_callback:
+            self.log_callback("stdout", text)
+
     def _read_stream(self, stream, stream_name: str, log_file: Path):
         """Reads stream line-by-line in real-time, logs to file and fires callback."""
         if not stream:
             return
 
-        with open(log_file, "a", encoding="utf-8") as f:
+        with open(log_file, "a", encoding="utf-8", newline="") as f:
             for line in iter(stream.readline, ""):
                 if not line:
                     break
@@ -157,6 +192,7 @@ class ProcessController:
                     self._stdout_lines.append(line)
                 else:
                     self._stderr_lines.append(line)
+                self._write_combined(line if stream_name == "stdout" else f"[stderr] {line}")
 
                 if self.log_callback:
                     try:
@@ -219,10 +255,7 @@ class ProcessController:
             self.metrics.pause_count += 1
             self._update_status(JobStatus.PAUSED)
 
-            if self.log_callback:
-                self.log_callback(
-                    "stdout", "[SYSTEM PREEMPTION] Job paused because host activity was detected.\n"
-                )
+            self._log_event("[SYSTEM PREEMPTION] Job paused.\n")
 
             return True
         except Exception as e:
@@ -248,10 +281,7 @@ class ProcessController:
             self._end_pause()
             self._update_status(JobStatus.RUNNING)
 
-            if self.log_callback:
-                self.log_callback(
-                    "stdout", "[SYSTEM RESUMED] Host is idle again. Resuming compute job execution.\n"
-                )
+            self._log_event("[SYSTEM RESUMED] Job resumed.\n")
 
             return True
         except Exception as e:
@@ -325,6 +355,7 @@ class ProcessController:
                 break
             time.sleep(0.05)
 
+        self._ended_monotonic = time.monotonic()
         if not self._timed_out:
             self._exit_code = self.process.returncode
         self.metrics.active_seconds = self.active_seconds()
@@ -369,3 +400,16 @@ class ProcessController:
     @property
     def is_paused(self) -> bool:
         return self._is_paused
+
+    @property
+    def pid(self) -> Optional[int]:
+        return self.process.pid if self.process else None
+
+    def job_pids(self) -> set[int]:
+        """The job's process and everything it started."""
+        if not self.psutil_proc or not self.is_running:
+            return set()
+        try:
+            return {self.process.pid} | {p.pid for p in self.psutil_proc.children(recursive=True)}
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            return {self.process.pid}
