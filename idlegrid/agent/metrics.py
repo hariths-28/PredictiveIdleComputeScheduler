@@ -1,141 +1,119 @@
-import logging
-import os
-import re
-import subprocess
-import sys
+"""Measures the laptop and decides whether its owner is using it (PRD 10.1.5)."""
+
+from __future__ import annotations
+
 import time
-import platform
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
 import psutil
-import socket
-from typing import NamedTuple, Optional
 
-logger = logging.getLogger("NodeAgent.Metrics")
+from idlegrid.agent.config import AgentConfig
+from idlegrid.agent.idle import IdleDetector, get_idle_detector
 
-# Windows idle time detection setup using ctypes
-if sys.platform == "win32":
-    import ctypes
-
-    class LASTINPUTINFO(ctypes.Structure):
-        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
+MB = 1024 * 1024
 
 
-class IdleReading(NamedTuple):
-    """Seconds since the last input, plus how it was measured (PRD section 5.1)."""
+@dataclass(frozen=True)
+class Sample:
+    """One measurement. `host_state` holds a HostState value: ACTIVE, BUSY, IDLE or UNKNOWN."""
 
-    seconds: Optional[float]  # None = could not be read, which is not the same as "active now"
-    method: str
-    precision: str  # InputDetection value: "PRECISE" or "NONE"
-
-
-UNREADABLE = IdleReading(None, "none", "NONE")
-
-
-def read_user_inactivity() -> IdleReading:
-    """
-    Returns the time since the last user mouse/keyboard input.
-    Supports Windows (GetLastInputInfo), macOS (ioreg HIDIdleTime) and Linux on X11 (xprintidle).
-    """
-    try:
-        if sys.platform == "win32":
-            lii = LASTINPUTINFO()
-            lii.cbSize = ctypes.sizeof(LASTINPUTINFO)
-            if ctypes.windll.user32.GetLastInputInfo(ctypes.byref(lii)):
-                # GetTickCount returns milliseconds since system boot
-                millis = ctypes.windll.kernel32.GetTickCount() - lii.dwTime
-                # Handle tick count wraparound (every ~49.7 days)
-                if millis < 0:
-                    millis += 2**32
-                return IdleReading(round(millis / 1000.0, 2), "win32_getlastinputinfo", "PRECISE")
-
-        elif sys.platform == "darwin":
-            output = subprocess.check_output(
-                ["ioreg", "-c", "IOHIDSystem"], stderr=subprocess.DEVNULL, timeout=1
-            ).decode("utf-8", errors="replace")
-            match = re.search(r'"HIDIdleTime"\s*=\s*(\d+)', output)  # nanoseconds
-            if match:
-                return IdleReading(round(int(match.group(1)) / 1e9, 2), "macos_ioreg", "PRECISE")
-
-        # On Wayland xprintidle only sees input sent to X11 apps, so its reading would be wrong.
-        elif sys.platform.startswith("linux") and os.environ.get("XDG_SESSION_TYPE") != "wayland":
-            output = subprocess.check_output(["xprintidle"], stderr=subprocess.DEVNULL, timeout=1)
-            return IdleReading(round(int(output.strip()) / 1000.0, 2), "x11_xprintidle", "PRECISE")
-    except Exception as e:
-        logger.debug(f"Could not read user inactivity: {e}")
-    return UNREADABLE
+    timestamp: float
+    host_state: str
+    cpu_percent: float
+    host_cpu_percent: float  # without our own job
+    cpu_count: int
+    ram_percent: float
+    ram_available_mb: float
+    ram_total_mb: float
+    disk_free_gb: float
+    user_inactivity_sec: float | None  # None = could not be read, which is not "active now"
+    input_method: str
+    input_precision: str
+    on_ac_power: bool | None  # None = no battery, or unknown
+    battery_percent: float | None
 
 
-def get_battery_info() -> dict:
-    """Returns AC power state and battery percentage; None means no battery or unknown."""
+def decide_host_state(
+    cfg: AgentConfig, precision: str, inactivity_sec: float | None, mean_host_cpu: float, ram_percent: float
+) -> str:
+    """The first rule that matches wins. In dedicated mode there is no owner whose input matters."""
+    if not cfg.dedicated_mode:
+        if precision == "NONE" or inactivity_sec is None:
+            return "UNKNOWN"
+        if inactivity_sec < cfg.idle_threshold_sec:
+            return "ACTIVE"
+    if mean_host_cpu > cfg.host_busy_cpu_percent or ram_percent > cfg.host_busy_ram_percent:
+        return "BUSY"
+    return "IDLE"
+
+
+def read_power() -> tuple[bool | None, float | None]:
+    """(plugged in, battery percent)"""
     try:
         battery = psutil.sensors_battery()
-    except Exception:
+    except (AttributeError, OSError, psutil.Error):
         battery = None
     if battery is None:
-        return {"on_ac_power": None, "battery_percent": None}
-    return {"on_ac_power": battery.power_plugged, "battery_percent": round(battery.percent, 1)}
+        return None, None
+    return battery.power_plugged, round(battery.percent, 1)
 
 
 class MetricsCollector:
-    def __init__(self, config):
-        self.config = config
-        # Prime psutil cpu monitoring
+    """Use one collector per thread: CPU use is measured since its previous collect()."""
+
+    def __init__(self, cfg: AgentConfig, detector: IdleDetector | None = None):
+        self.cfg = cfg
+        self.detector = detector or get_idle_detector()
+        self._recent_host_cpu: deque[float] = deque(maxlen=3)
+        self._job_cpu_sec: dict[int, float] = {}
+        self._measured_at = time.monotonic()
         psutil.cpu_percent(interval=None)
 
-    def collect(self) -> dict:
-        """Collects full system hardware metrics and determines idle state."""
-        cpu_usage = psutil.cpu_percent(interval=None)
-        cpu_count = psutil.cpu_count(logical=True)
-        memory_info = psutil.virtual_memory()
-        disk_info = psutil.disk_usage("/")
-        net_info = psutil.net_io_counters()
-
-        idle = read_user_inactivity()
-
-        # Determine node state
-        state = self.determine_node_state(
-            cpu_usage=cpu_usage, ram_usage=memory_info.percent, inactivity_sec=idle.seconds
+    def collect(self, job_pids: Iterable[int] = ()) -> Sample:
+        cpu = psutil.cpu_percent(interval=None)
+        cpu_count = psutil.cpu_count(logical=True) or 1
+        host_cpu = max(0.0, cpu - self._job_cpu_percent(job_pids) / cpu_count)
+        self._recent_host_cpu.append(host_cpu)
+        memory = psutil.virtual_memory()
+        inactivity = self.detector.seconds_since_input()
+        on_ac_power, battery_percent = read_power()
+        return Sample(
+            timestamp=round(time.time(), 3),
+            host_state=decide_host_state(
+                self.cfg,
+                self.detector.precision,
+                inactivity,
+                sum(self._recent_host_cpu) / len(self._recent_host_cpu),
+                memory.percent,
+            ),
+            cpu_percent=cpu,
+            host_cpu_percent=round(host_cpu, 1),
+            cpu_count=cpu_count,
+            ram_percent=memory.percent,
+            ram_available_mb=round(memory.available / MB, 1),
+            ram_total_mb=round(memory.total / MB, 1),
+            disk_free_gb=round(psutil.disk_usage(Path.home().anchor).free / 1024**3, 1),
+            user_inactivity_sec=inactivity,
+            input_method=self.detector.method,
+            input_precision=self.detector.precision,
+            on_ac_power=on_ac_power,
+            battery_percent=battery_percent,
         )
 
-        return {
-            "timestamp": round(time.time(), 3),
-            "hostname": socket.gethostname(),
-            "os": platform.system(),
-            "os_release": platform.release(),
-            "state": state,
-            "metrics": {
-                "cpu_usage_percent": cpu_usage,
-                "cpu_count": cpu_count,
-                "ram_usage_percent": memory_info.percent,
-                "ram_available_mb": round(memory_info.available / (1024 * 1024), 2),
-                "ram_total_mb": round(memory_info.total / (1024 * 1024), 2),
-                "disk_usage_percent": disk_info.percent,
-                "disk_free_gb": round(disk_info.free / (1024**3), 2),
-                "net_bytes_sent": net_info.bytes_sent,
-                "net_bytes_recv": net_info.bytes_recv,
-                "user_inactivity_sec": idle.seconds,
-                "input_method": idle.method,
-                "input_precision": idle.precision,
-                **get_battery_info(),
-            },
-        }
-
-    def determine_node_state(
-        self, cpu_usage: float, ram_usage: float, inactivity_sec: Optional[float]
-    ) -> str:
-        """
-        State determination logic:
-        - UNKNOWN: If user input cannot be read on this laptop
-        - USER_ACTIVE: If user has interacted within user_inactivity_threshold_sec
-        - BUSY: If CPU usage or RAM usage exceeds idle thresholds
-        - IDLE: System is quiet, low load, and no recent user interaction
-        """
-        if inactivity_sec is None:
-            return "UNKNOWN"
-
-        if inactivity_sec < self.config.user_inactivity_threshold_sec:
-            return "USER_ACTIVE"
-
-        if cpu_usage > self.config.cpu_idle_threshold or ram_usage > self.config.ram_idle_threshold:
-            return "BUSY"
-
-        return "IDLE"
+    def _job_cpu_percent(self, job_pids: Iterable[int]) -> float:
+        """CPU used by our job since the last call; 100 means one full core."""
+        now = time.monotonic()
+        elapsed, self._measured_at = now - self._measured_at, now
+        totals = {}
+        for pid in job_pids:
+            try:
+                times = psutil.Process(pid).cpu_times()
+            except psutil.Error:
+                continue  # that process has just ended
+            totals[pid] = times.user + times.system
+        used = sum(max(0.0, total - self._job_cpu_sec.get(pid, 0.0)) for pid, total in totals.items())
+        self._job_cpu_sec = totals
+        return 100 * used / elapsed if elapsed > 0 else 0.0
