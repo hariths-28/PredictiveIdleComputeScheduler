@@ -13,7 +13,7 @@ import logging
 import random
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -25,6 +25,9 @@ from idlegrid.oracle.availability import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Written into every generated row, so synthetic data can always be told apart from logged data.
+SYNTHETIC_VERSION = "synthetic"
 
 APPENDIX_D_HEADER: list[str] = [
     "ts_utc",
@@ -252,13 +255,37 @@ def _simulate_node(
     return samples
 
 
+def iter_node_usage(
+    node_ids: Sequence[str],
+    days: float = 7.0,
+    seed: int = 1,
+    end: float | None = None,
+    tz_offset_min: int = 330,
+    agent_version: str = SYNTHETIC_VERSION,
+) -> Iterator[list[UsageSample]]:
+    """Like `generate_usage`, but one laptop at a time, so months of data fit in memory."""
+    end_ts = float(int(time.time())) if end is None else float(int(end))
+    total_steps = max(0, int((days * 86400.0) / SAMPLE_INTERVAL_SEC))
+    start_ts = end_ts - total_steps * SAMPLE_INTERVAL_SEC
+    for idx, node_id in enumerate(node_ids):
+        yield _simulate_node(
+            node_id=node_id,
+            node_idx=idx,
+            start_ts=start_ts,
+            end_ts=end_ts,
+            seed=seed * 1009 + idx * 97,
+            tz_offset_min=tz_offset_min,
+            agent_version=agent_version,
+        )
+
+
 def generate_usage(
     node_ids: Sequence[str],
     days: float = 7.0,
     seed: int = 1,
     end: float | None = None,
     tz_offset_min: int = 330,
-    agent_version: str = "0.1.0",
+    agent_version: str = SYNTHETIC_VERSION,
 ) -> list[UsageSample]:
     """Generate deterministic, session-based synthetic UsageSample rows for tests.
 
@@ -274,24 +301,9 @@ def generate_usage(
     Returns:
         Chronologically sorted list of UsageSample across all requested nodes.
     """
-    end_ts = float(int(time.time())) if end is None else float(int(end))
-    total_steps = max(0, int((days * 86400.0) / SAMPLE_INTERVAL_SEC))
-    start_ts = end_ts - total_steps * SAMPLE_INTERVAL_SEC
-
     all_samples: list[UsageSample] = []
-    for idx, node_id in enumerate(node_ids):
-        node_seed = seed * 1009 + idx * 97
-        all_samples.extend(
-            _simulate_node(
-                node_id=node_id,
-                node_idx=idx,
-                start_ts=start_ts,
-                end_ts=end_ts,
-                seed=node_seed,
-                tz_offset_min=tz_offset_min,
-                agent_version=agent_version,
-            )
-        )
+    for node_samples in iter_node_usage(node_ids, days, seed, end, tz_offset_min, agent_version):
+        all_samples.extend(node_samples)
 
     all_samples.sort(key=lambda s: (s.ts_utc, s.node_id))
     logger.debug("Generated %d synthetic samples across %d nodes", len(all_samples), len(node_ids))
@@ -376,7 +388,7 @@ def read_usage_csv(path: Path | str) -> list[UsageSample]:
     return samples
 
 
-def _default_node_ids(n_nodes: int, seed: int) -> list[str]:
+def default_node_ids(n_nodes: int, seed: int) -> list[str]:
     rng = random.Random(seed)
     return [f"node-{rng.getrandbits(48):012x}" for _ in range(n_nodes)]
 
@@ -407,13 +419,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--nodes", type=int, default=5, help="Number of simulated laptop nodes.")
     parser.add_argument("--days", type=float, default=7.0, help="Days of trace history to simulate.")
     parser.add_argument("--seed", type=int, default=1, help="Random seed.")
+    parser.add_argument("--end", help="Last moment to simulate, e.g. 2026-12-12T18:30:00Z (default: now).")
     parser.add_argument("--out", type=Path, required=True, help="Output directory for daily CSVs.")
     args = parser.parse_args(argv)
 
-    node_ids = _default_node_ids(args.nodes, args.seed)
-    samples = generate_usage(node_ids=node_ids, days=args.days, seed=args.seed)
-    files = write_fleet_csvs(samples, args.out)
-    print(f"Generated {len(samples)} samples across {len(files)} CSV files in {args.out}")
+    node_ids = default_node_ids(args.nodes, args.seed)
+    end = parse_iso_utc(args.end) if args.end else None
+    n_samples = n_files = 0
+    for samples in iter_node_usage(node_ids, days=args.days, seed=args.seed, end=end):
+        n_files += len(write_fleet_csvs(samples, args.out))
+        n_samples += len(samples)
+    print(f"Generated {n_samples} samples across {n_files} CSV files in {args.out}")
     return 0
 
 

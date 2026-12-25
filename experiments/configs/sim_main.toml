@@ -1,0 +1,89 @@
+# EXP-SIM, the main comparison of scheduling policies (PRD 11.2).
+# For real data, change [data] and [period]; everything else stays. See experiments/README.md.
+name = "synthetic-main"
+seeds = 5
+
+[data]
+source = "synthetic"      # synthetic | files | database
+tz_offset_min = 330       # the days below are on this clock (India)
+laptops = 5
+days = 62
+seed = 1
+end = "2026-12-13"
+# For source = "files":
+# path = "data/exports/usage"
+# perf_scores = { "node-3f2a9c1b7d4e" = 1.0 }   # speed relative to the reference laptop
+
+[period]
+validate_from = "2026-11-22"   # everything before this day is for training
+test_from = "2026-11-29"       # simulation starts here; the predictor never saw these days
+test_to = "2026-12-13"
+window_hours = 6               # submit the jobs at 00:00, 06:00, 12:00 and 18:00 of every day
+horizon_hours = 48             # give up on a run after this long
+
+[compare]
+baseline = "reactive_longest_idle"
+candidate = "predictive_q20"
+perfect = "oracle_perfect"
+
+[[workload]]
+name = "hpo_short"
+kind = "hpo"
+trials = 40
+runtime_classes = ["short"]
+
+[[workload]]
+name = "hpo_medium"
+kind = "hpo"
+trials = 40
+runtime_classes = ["medium"]
+
+[[workload]]
+name = "hpo_long"
+kind = "hpo"
+trials = 40
+runtime_classes = ["long"]
+
+[[workload]]
+name = "arrivals_low"
+kind = "poisson"
+rate_per_hour = 3
+duration_hours = 6
+runtime_classes = ["short", "medium", "long"]
+
+[[workload]]
+name = "arrivals_high"
+kind = "poisson"
+rate_per_hour = 12
+duration_hours = 6
+runtime_classes = ["short", "medium", "long"]
+
+[[policy]]
+name = "fifo_any"
+policy = "fifo_any"
+
+[[policy]]
+name = "random"
+policy = "random"
+
+[[policy]]
+name = "reactive_longest_idle"
+policy = "reactive_longest_idle"
+
+[[policy]]
+name = "predictive_q50"
+policy = "predictive"
+quantile = "q50"
+predictor = "M1"
+
+[[policy]]
+name = "predictive_q20"
+policy = "predictive"
+quantile = "q20"
+predictor = "M1"
+
+[[policy]]
+name = "oracle_perfect"   # knows when every owner returns; shows what is possible at best
+policy = "predictive"
+quantile = "q20"
+predictor = "perfect"

@@ -22,6 +22,7 @@ dispatcher = [
     "optuna>=4.0,<6",
 ]
 ml = ["pandas>=2.2", "numpy>=1.26", "scikit-learn>=1.4", "scipy>=1.12", "joblib>=1.3"]
+research = ["matplotlib>=3.9", "pyarrow>=17"]
 dev = ["pytest>=8", "pytest-cov", "ruff", "httpx"]
 
 [project.scripts]
